@@ -16,6 +16,8 @@ Start with RabbitMQ.
 ## Working Assumptions
 
 - Kubernetes runs in kind.
+- Host machine has an Intel i9-9900K and 96 GB RAM.
+- The kind cluster can be multi-node from day one: one control-plane and three workers.
 - Tilt owns the local dev loop.
 - RabbitMQ runs in-cluster via the official RabbitMQ Cluster Operator.
 - Redpanda runs in-cluster via the Redpanda Operator when that phase starts.
@@ -30,6 +32,43 @@ Start with RabbitMQ.
 - Prefer single-node broker clusters first, then expand to multi-node/quorum behavior once the basics are understood.
 - Observability should be added early enough that every experiment has metrics/logs to inspect.
 
+## Host And Cluster Budget
+
+Use the host capacity to make the Kubernetes environment realistic, but keep broker workloads small until each concept is clear.
+
+Default kind shape:
+
+```text
+1 control-plane node
+3 worker nodes
+```
+
+Initial broker shape:
+
+```text
+RabbitMQ:  1-node RabbitmqCluster
+Redpanda:  1-node Redpanda cluster later
+```
+
+Realism phases:
+
+```text
+RabbitMQ:  scale to 3 nodes and use quorum queues
+Redpanda:  scale to 3 nodes and test partition/replication behavior
+```
+
+Starting resource targets:
+
+```text
+RabbitMQ single-node:   1-2 CPU, 1-2 GiB RAM
+RabbitMQ three-node:    1 CPU each, 1-2 GiB RAM each
+Redpanda single-node:   2 CPU, 4 GiB RAM
+Redpanda three-node:    2 CPU each, 4 GiB RAM each
+Prometheus/Grafana:     1-2 GiB RAM total to start
+```
+
+Run one broker family seriously at a time. The host can likely run both, but learning is cleaner when the metrics and failure modes are not competing for attention.
+
 ## Repository Shape
 
 Target structure:
@@ -39,6 +78,9 @@ Target structure:
 ├── Plan.md
 ├── Tiltfile
 ├── go.mod
+├── hack
+│   ├── up
+│   └── down
 ├── cmd
 │   └── broker-lab
 │       └── main.go
@@ -138,23 +180,65 @@ The manifests should own the concrete endpoint values. Local command examples ca
 
 Deliverables:
 
+- `hack/up`
+- `hack/down`
 - `deploy/kind/cluster.yaml`
+- kind cluster with one control-plane and three worker nodes.
 - `Tiltfile`
+- `go.mod`
+- `cmd/broker-lab/main.go`
+- `Dockerfile`
 - namespace for the lab
-- one placeholder `broker-lab` container deployed through Tilt
+- stub `broker-lab` Go binary built into an image and deployed through Tilt
+
+Stub behavior:
+
+- Accept `producer` and `consumer` modes.
+- Accept common flags such as `--broker`, `--metrics-addr`, and `--log-format`.
+- Log the selected mode/config.
+- Serve a basic `/healthz` endpoint.
+- Serve a basic `/metrics` endpoint, even if it only exposes build/runtime placeholders at first.
+- Exit clearly on unsupported mode or broker.
+
+Image build:
+
+- Use a Dockerfile that compiles the binary with `go build`.
+- Tilt should build the image from local source and load it into kind.
+- Do not rely on a prebuilt binary copied from the host.
 
 Commands to support:
 
 ```sh
+./hack/up
+./hack/down
+```
+
+`hack/up` should:
+
+- create the kind cluster if it does not already exist
+- use `deploy/kind/cluster.yaml`
+- start `tilt up`
+
+`hack/down` should:
+
+- stop Tilt-managed resources where practical
+- delete the `broker-lab` kind cluster
+
+The underlying commands should stay boring and visible inside the scripts:
+
+```sh
 kind create cluster --name broker-lab --config deploy/kind/cluster.yaml
 tilt up
+kind delete cluster --name broker-lab
 ```
 
 Acceptance checks:
 
 - kind cluster starts cleanly.
-- Tilt deploys a trivial `broker-lab` container.
+- Tilt builds the `broker-lab` image using `go build`.
+- Tilt deploys the stub `broker-lab` container.
 - Logs are visible in Tilt.
+- `/healthz` is reachable through a Tilt port-forward.
 - Port forwards are documented in the Tilt UI.
 
 ## Phase 2: RabbitMQ Operator Deployment

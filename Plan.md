@@ -1,0 +1,454 @@
+# RabbitMQ, Redpanda, Go, Tilt Lab Plan
+
+## Goal
+
+Build a small local reliability lab using kind, Tilt, Go, RabbitMQ, and later Redpanda.
+
+The lab should make broker semantics visible:
+
+- RabbitMQ: queues, acknowledgements, prefetch, redelivery, dead-lettering, backpressure, and broker/client observability.
+- Redpanda: topics, partitions, offsets, consumer groups, replay, ordering by key, lag, and Kafka-compatible client behavior.
+- Go client modes: timeouts, reconnects, retries, idempotency, graceful shutdown, metrics, and logs.
+- Kubernetes/Tilt: fast local iteration with realistic deployment shape.
+
+Start with RabbitMQ.
+
+## Working Assumptions
+
+- Kubernetes runs in kind.
+- Tilt owns the local dev loop.
+- RabbitMQ runs in-cluster via the official RabbitMQ Cluster Operator.
+- Redpanda runs in-cluster via the Redpanda Operator when that phase starts.
+- One Go binary is built as a container and deployed to kind by Tilt.
+- Runtime behavior is selected by CLI mode: `producer` or `consumer`.
+- Kubernetes manifests provide broker endpoints, credentials, queue/topic names, and mode-specific flags.
+- Kubernetes manifests are authored in KCL and rendered/applied by Tilt.
+- Use the operator path for both RabbitMQ and Redpanda.
+- Tilt may install operator manifests or Helm charts for the operators, but the broker clusters themselves should be declared with custom resources.
+- Keep KCL simple and mostly flat for the first pass.
+- Use small shared KCL helpers only for repeated app deployment shape and common labels.
+- Prefer single-node broker clusters first, then expand to multi-node/quorum behavior once the basics are understood.
+- Observability should be added early enough that every experiment has metrics/logs to inspect.
+
+## Repository Shape
+
+Target structure:
+
+```text
+.
+├── Plan.md
+├── Tiltfile
+├── go.mod
+├── cmd
+│   └── broker-lab
+│       └── main.go
+├── internal
+│   ├── config
+│   ├── log
+│   ├── metrics
+│   ├── rabbit
+│   └── redpanda
+├── deploy
+│   ├── kind
+│   │   └── cluster.yaml
+│   └── kcl
+│       ├── main.k
+│       ├── params.k
+│       ├── app.k
+│       ├── rabbitmq.k
+│       ├── redpanda.k
+│       └── observability.k
+└── doc
+```
+
+## KCL Manifest Shape
+
+Start with one KCL entry point:
+
+```text
+deploy/kcl/main.k
+```
+
+Keep the first pass direct:
+
+- `params.k`: image name, namespaces, broker names, endpoint names, queue/topic names, resource defaults.
+- `rabbitmq.k`: `RabbitmqCluster` custom resource plus any RabbitMQ-specific app wiring.
+- `app.k`: a small helper for producer/consumer Deployments that share image, labels, env, ports, and probes.
+- `observability.k`: empty or minimal at first; add Prometheus/Grafana later.
+- `redpanda.k`: placeholder first, later Redpanda custom resources and topic resources.
+
+Do not build a large abstraction layer. The KCL should stay readable by opening `main.k` and following only one or two files.
+
+Tilt should render KCL and apply the generated manifests. The exact command can be chosen during implementation, for example:
+
+```sh
+kcl run deploy/kcl
+```
+
+Operator installation can live in Tilt rather than KCL because operators bring their own CRDs/RBAC. Keep the custom resources in KCL.
+
+Expected Tilt order:
+
+1. Install RabbitMQ Cluster Operator.
+2. Render/apply KCL for namespace, `RabbitmqCluster`, producer, and consumer.
+3. Later install Redpanda Operator.
+4. Render/apply KCL for Redpanda custom resources and Redpanda producer/consumer modes.
+
+## CLI Shape
+
+Use one binary everywhere:
+
+```sh
+broker-lab producer --broker rabbitmq
+broker-lab consumer --broker rabbitmq
+```
+
+Common config:
+
+```sh
+--broker rabbitmq|redpanda
+--metrics-addr :9090
+--log-format json
+```
+
+RabbitMQ config:
+
+```sh
+--rabbit-url amqp://user:pass@rabbitmq.rabbitmq.svc.cluster.local:5672/
+--rabbit-exchange lab.jobs
+--rabbit-routing-key jobs
+--rabbit-queue lab.jobs.main
+--rabbit-dlx lab.jobs.dlx
+--rabbit-prefetch 10
+```
+
+Producer load config:
+
+```sh
+--rate 10
+--count 1000
+--payload-bytes 512
+--poison-rate 0
+--duplicate-rate 0
+```
+
+The manifests should own the concrete endpoint values. Local command examples can use port-forwarded endpoints, but in-cluster deployments should not require code changes.
+
+## Phase 1: Local Cluster And Tilt Skeleton
+
+Deliverables:
+
+- `deploy/kind/cluster.yaml`
+- `Tiltfile`
+- namespace for the lab
+- one placeholder `broker-lab` container deployed through Tilt
+
+Commands to support:
+
+```sh
+kind create cluster --name broker-lab --config deploy/kind/cluster.yaml
+tilt up
+```
+
+Acceptance checks:
+
+- kind cluster starts cleanly.
+- Tilt deploys a trivial `broker-lab` container.
+- Logs are visible in Tilt.
+- Port forwards are documented in the Tilt UI.
+
+## Phase 2: RabbitMQ Operator Deployment
+
+Start with the official RabbitMQ Cluster Operator and a simple single-node `RabbitmqCluster` so the client behavior is easy to inspect.
+
+Deliverables:
+
+- RabbitMQ Cluster Operator installed by Tilt.
+- `RabbitmqCluster` custom resource rendered from KCL.
+- Operator-created RabbitMQ StatefulSet and Service.
+- Management UI port-forward.
+- Operator-managed default credentials Secret.
+- A durable work queue.
+- A dead-letter exchange and dead-letter queue.
+
+Initial topology:
+
+```text
+exchange: lab.jobs
+queue:    lab.jobs.main
+dlx:      lab.jobs.dlx
+queue:    lab.jobs.dead
+```
+
+Acceptance checks:
+
+- `rabbitmqclusters.rabbitmq.com` CRD exists.
+- `RabbitmqCluster` reports ready status.
+- RabbitMQ management UI is reachable.
+- Producer can publish to `lab.jobs`.
+- Consumer can receive from `lab.jobs.main`.
+- Failed messages can land in `lab.jobs.dead`.
+
+## Phase 3: RabbitMQ Go Producer Mode
+
+Build `cmd/broker-lab` with `producer --broker rabbitmq`.
+
+Features:
+
+- Publish JSON messages with `message_id`, `correlation_id`, `created_at`, and payload.
+- Use durable exchange/queue declarations.
+- Mark messages persistent.
+- Enable publisher confirms.
+- Use context timeout per publish.
+- Retry connection setup with exponential backoff.
+- Expose Prometheus metrics on `/metrics`.
+- Emit structured logs.
+- Read RabbitMQ endpoint and topology from CLI flags/env populated by manifests.
+
+Metrics:
+
+- `rabbit_publish_total`
+- `rabbit_publish_errors_total`
+- `rabbit_publish_confirm_seconds`
+- `rabbit_reconnects_total`
+
+Experiments:
+
+- Kill RabbitMQ pod while producer is running.
+- Publish with RabbitMQ unavailable.
+- Restart RabbitMQ and watch reconnect behavior.
+- Compare "write accepted by TCP" vs "publisher confirm received".
+
+Lesson:
+
+Publisher confirms are the point where the producer can reason about broker acceptance. Ambiguous publish outcomes still require idempotency.
+
+## Phase 4: RabbitMQ Go Consumer
+
+Build `cmd/broker-lab` with `consumer --broker rabbitmq`.
+
+Features:
+
+- Manual acknowledgements.
+- Configurable prefetch.
+- Graceful shutdown.
+- Simulated processing latency.
+- Simulated processing failure.
+- Reject/nack behavior.
+- Dead-letter after retry limit.
+- Idempotency store, initially in memory.
+- Prometheus metrics on `/metrics`.
+- Structured logs with `message_id` and `correlation_id`.
+- Read RabbitMQ endpoint, queue, and prefetch from CLI flags/env populated by manifests.
+
+Metrics:
+
+- `rabbit_consume_total`
+- `rabbit_consume_errors_total`
+- `rabbit_ack_total`
+- `rabbit_nack_total`
+- `rabbit_redelivered_total`
+- `rabbit_processing_seconds`
+- `rabbit_inflight_messages`
+
+Experiments:
+
+- Crash consumer before ack.
+- Run with prefetch `1`, `10`, and `100`.
+- Add processing delay and watch queue depth grow.
+- Send poison messages and verify dead-letter behavior.
+- Run multiple consumers and observe ordering tradeoffs.
+
+Lesson:
+
+RabbitMQ progress is ack-driven per message. Backpressure and duplicate handling are client design problems as much as broker configuration problems.
+
+## Phase 5: RabbitMQ Observability
+
+Add enough observability to support SRE-style debugging.
+
+Deliverables:
+
+- RabbitMQ Prometheus metrics endpoint or exporter.
+- Prometheus in-cluster, or lightweight scrape from Tilt if faster.
+- Basic Grafana dashboard if time allows.
+- Runbook notes in `doc/rabbitmq-runbook.md`.
+
+Key broker signals:
+
+- queue ready messages
+- unacknowledged messages
+- publish rate
+- deliver/get rate
+- ack rate
+- redelivery rate
+- consumer count
+- connection count
+- channel count
+- memory alarm
+- disk alarm
+- file descriptors
+- socket descriptors
+- Erlang scheduler utilization if available
+
+Useful SLO candidates:
+
+- Publish success ratio.
+- Publisher confirm latency.
+- Time from message creation to successful ack.
+- Queue age for oldest ready message.
+- Dead-letter rate.
+- Consumer availability.
+
+Experiments:
+
+- Consumer slowdown.
+- Consumer crash loop.
+- Producer burst.
+- Producer-generated poison messages.
+- RabbitMQ restart.
+- Disk pressure simulation if practical in kind.
+
+Lesson:
+
+Queue depth alone is not enough. Queue age, consumer health, ack rate, redelivery rate, and publish confirm latency tell a much clearer reliability story.
+
+## Phase 6: RabbitMQ On Kubernetes Realism
+
+Move from single-node basics toward production-like concerns.
+
+Deliverables:
+
+- Scale `RabbitmqCluster` from one node to three nodes.
+- Quorum queue version of `lab.jobs.main`.
+- Pod anti-affinity or topology spread.
+- PodDisruptionBudget.
+- Persistent volumes.
+- Capture useful `RabbitmqCluster` status fields and operator events in the runbook.
+
+Experiments:
+
+- Delete a RabbitMQ pod.
+- Delete the queue leader pod.
+- Drain a kind worker node if using multi-node kind.
+- Observe quorum behavior.
+- Compare classic durable queue vs quorum queue behavior.
+- Inspect the `RabbitmqCluster` status, generated StatefulSet, Services, Pods, PVCs, and operator logs during failures.
+
+Lesson:
+
+RabbitMQ in Kubernetes can work well, but it must be treated as a stateful clustered system. Storage, quorum, scheduling, disruption budgets, and client reconnect behavior matter.
+
+## Phase 7: Add Redpanda
+
+Only start this after RabbitMQ producer/consumer experiments are useful.
+
+Deliverables:
+
+- Redpanda Operator installed by Tilt.
+- Redpanda cluster custom resource rendered from KCL.
+- Topic custom resource for `lab.events` if supported by the chosen operator version.
+- Operator-created Redpanda StatefulSet, Services, and PVCs.
+- Extend `broker-lab producer --broker redpanda`.
+- Extend `broker-lab consumer --broker redpanda`.
+- Kafka-compatible Go client, likely `franz-go`.
+- Capture useful Redpanda custom resource status fields and operator events in the runbook.
+
+Topic:
+
+```text
+lab.events
+```
+
+Features:
+
+- Keyed events.
+- Consumer group.
+- Explicit offset commits.
+- Configurable partition count.
+- Metrics and logs matching RabbitMQ style where possible.
+
+Experiments:
+
+- Confirm the Redpanda CRD exists and the Redpanda custom resource reports ready status.
+- Publish by key and observe ordering.
+- Restart consumer before and after offset commit.
+- Slow consumer and observe lag.
+- Increase partitions and observe parallelism.
+- Compare replay behavior against RabbitMQ redelivery.
+- Inspect Redpanda custom resource status, generated StatefulSet, Services, Pods, PVCs, and operator logs during failures.
+
+Lesson:
+
+Redpanda/Kafka progress is offset-driven per consumer group. It is a durable event log, so replay, retention, partitioning, and ordering by key are central design choices.
+
+Redpanda config:
+
+```sh
+--redpanda-brokers redpanda.redpanda.svc.cluster.local:9092
+--redpanda-topic lab.events
+--redpanda-group broker-lab
+--redpanda-client-id broker-lab
+```
+
+## Phase 8: Side-By-Side Comparison
+
+Create one scenario implemented both ways:
+
+```text
+order-created -> risk-check -> order-accepted/order-rejected
+```
+
+Compare:
+
+- How work is distributed.
+- How progress is tracked.
+- How duplicates happen.
+- How replay works.
+- How ordering is preserved or lost.
+- How backpressure appears.
+- What alerts are useful.
+- What failure modes are operationally surprising.
+
+Output:
+
+- `doc/rabbitmq-vs-redpanda.md`
+- architecture sketch
+- SLO examples
+- incident-response notes
+
+## RabbitMQ Questions To Answer While Building
+
+- What exactly does publisher confirm guarantee?
+- What happens if the producer times out waiting for confirm?
+- What happens if a consumer dies after processing but before ack?
+- How does prefetch change throughput and failure blast radius?
+- How do dead-letter exchanges interact with retries?
+- How do quorum queues change latency, safety, and operational behavior?
+- What metrics distinguish a slow consumer from a broken consumer?
+- What metrics distinguish a broker bottleneck from an application bottleneck?
+- What alerts would page someone vs only create a ticket?
+
+## Redpanda Questions To Answer Later
+
+- What is the partition key and why?
+- What ordering guarantee does the consumer actually get?
+- When are offsets committed?
+- What happens when processing succeeds but offset commit fails?
+- What happens when offset commit succeeds but downstream processing fails?
+- How should consumer lag be interpreted?
+- How does retention affect recovery?
+- How does replay interact with idempotency?
+
+## First Implementation Step
+
+Start with Phase 1 and Phase 2:
+
+1. Create kind config.
+2. Create Tiltfile.
+3. Deploy RabbitMQ.
+4. Expose the management UI.
+5. Add a minimal `broker-lab producer --broker rabbitmq` mode that publishes one persistent message with publisher confirms.
+6. Add manifests for producer and consumer using the same image with different args.
+
+Do not add Redpanda until RabbitMQ failure experiments are working.

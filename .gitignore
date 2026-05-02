@@ -1,0 +1,25 @@
+# Local environment
+.env
+.env.*
+!.env.example
+.private/
+
+# Build output
+bin/
+dist/
+tmp/
+*.test
+coverage.out
+
+# Go workspace noise
+vendor/
+
+# Tilt and local Kubernetes tooling
+.tiltbuild/
+
+# Editor and OS files
+.DS_Store
+*.swp
+*.swo
+.idea/
+.vscode/

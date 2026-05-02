@@ -1,0 +1,1 @@
+- Integrate kube-prometheus-stack for local Prometheus/Grafana scraping.

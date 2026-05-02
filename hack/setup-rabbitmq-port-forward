@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Wait for the operator-created RabbitMQ Service/StatefulSet, then expose
+# the management UI on localhost for Tilt-driven local development.
+namespace="${RABBITMQ_NAMESPACE:-rabbitmq}"
+cluster_name="${RABBITMQ_CLUSTER_NAME:-rabbitmq}"
+service_name="${RABBITMQ_SERVICE_NAME:-${cluster_name}}"
+statefulset_name="${RABBITMQ_STATEFULSET_NAME:-${cluster_name}-server}"
+local_port="${RABBITMQ_MANAGEMENT_LOCAL_PORT:-15672}"
+remote_port="${RABBITMQ_MANAGEMENT_REMOTE_PORT:-15672}"
+wait_timeout_seconds="${RABBITMQ_PORT_FORWARD_WAIT_TIMEOUT_SECONDS:-300}"
+poll_interval_seconds="${RABBITMQ_PORT_FORWARD_POLL_INTERVAL_SECONDS:-2}"
+
+wait_for_resource() {
+  local resource_kind="$1"
+  local resource_name="$2"
+  local deadline
+
+  deadline=$((SECONDS + wait_timeout_seconds))
+
+  until kubectl get "${resource_kind}" "${resource_name}" -n "${namespace}" >/dev/null 2>&1; do
+    if ((SECONDS >= deadline)); then
+      printf 'timed out waiting for %s/%s in namespace %s\n' "${resource_kind}" "${resource_name}" "${namespace}" >&2
+      return 1
+    fi
+
+    sleep "${poll_interval_seconds}"
+  done
+}
+
+wait_for_resource service "${service_name}"
+wait_for_resource statefulset "${statefulset_name}"
+
+kubectl rollout status "statefulset/${statefulset_name}" -n "${namespace}" --timeout="${wait_timeout_seconds}s"
+kubectl port-forward -n "${namespace}" "service/${service_name}" "${local_port}:${remote_port}"

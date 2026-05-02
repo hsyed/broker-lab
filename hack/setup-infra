@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Install cluster-level prerequisites that Tilt expects to already exist:
+# cert-manager plus the RabbitMQ cluster and topology operators.
+cert_manager_version="${CERT_MANAGER_VERSION:-v1.20.2}"
+rabbitmq_cluster_operator_version="${RABBITMQ_CLUSTER_OPERATOR_VERSION:-v2.20.1}"
+rabbitmq_topology_operator_version="${RABBITMQ_TOPOLOGY_OPERATOR_VERSION:-v1.19.1}"
+
+helm upgrade --install cert-manager cert-manager \
+  --repo https://charts.jetstack.io \
+  --namespace cert-manager \
+  --create-namespace \
+  --version "${cert_manager_version}" \
+  --set crds.enabled=true
+
+kubectl wait \
+  --for=condition=Available \
+  --timeout=180s \
+  deployment/cert-manager \
+  deployment/cert-manager-cainjector \
+  deployment/cert-manager-webhook \
+  -n cert-manager
+
+kubectl apply -f "https://github.com/rabbitmq/cluster-operator/releases/download/${rabbitmq_cluster_operator_version}/cluster-operator.yml"
+
+kubectl wait \
+  --for=condition=Available \
+  --timeout=180s \
+  deployment/rabbitmq-cluster-operator \
+  -n rabbitmq-system
+
+kubectl apply -f "https://github.com/rabbitmq/messaging-topology-operator/releases/download/${rabbitmq_topology_operator_version}/messaging-topology-operator-with-certmanager.yaml"
+
+kubectl wait \
+  --for=condition=Available \
+  --timeout=180s \
+  deployment/messaging-topology-operator \
+  -n rabbitmq-system

@@ -8,4 +8,8 @@ if ! kind get clusters | grep -qx "${cluster_name}"; then
   kind create cluster --name "${cluster_name}" --config "${config}"
 fi
 
+kubectl config use-context "kind-${cluster_name}"
+
+./hack/setup-infra
+
 tilt up

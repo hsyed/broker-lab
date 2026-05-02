@@ -127,14 +127,16 @@ Tilt should render KCL and apply the generated manifests. The exact command can 
 kcl run deploy/kcl
 ```
 
-Operator installation can live in Tilt rather than KCL because operators bring their own CRDs/RBAC. Keep the custom resources in KCL.
+Operator installation lives in `hack/up` rather than KCL or Tilt because operators bring their own CRDs/RBAC and are cluster prerequisites. Keep the custom resources in KCL.
 
-Expected Tilt order:
+Expected bootstrap and Tilt order:
 
-1. Install RabbitMQ Cluster Operator.
-2. Render/apply KCL for namespace, `RabbitmqCluster`, producer, and consumer.
-3. Later install Redpanda Operator.
-4. Render/apply KCL for Redpanda custom resources and Redpanda producer/consumer modes.
+1. `hack/up` creates or selects the kind cluster.
+2. `hack/up` installs cert-manager.
+3. `hack/up` installs RabbitMQ Cluster Operator and Messaging Topology Operator.
+4. Tilt builds the Go app image with ko.
+5. Tilt renders/applies KCL for namespace, `RabbitmqCluster`, topology resources, producer, and consumer.
+6. Later `hack/up` can install Redpanda Operator before KCL renders Redpanda custom resources.
 
 ## CLI Shape
 

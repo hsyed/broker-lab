@@ -20,13 +20,13 @@ ko_build(
 k8s_yaml(local('kcl run deploy/kcl'))
 
 k8s_resource(
-    'broker-lab-producer',
+    'broker-lab-traffic-generator',
     port_forwards=['9091:9090'],
     labels=['broker-lab'],
 )
 
 k8s_resource(
-    'broker-lab-consumer',
+    'broker-lab-sms-backend',
     port_forwards=['9092:9090'],
     labels=['broker-lab'],
 )

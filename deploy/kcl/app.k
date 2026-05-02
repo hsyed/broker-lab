@@ -1,18 +1,18 @@
-_app_labels = lambda mode: str -> {str:str} {
+_app_labels = lambda actor: str -> {str:str} {
     {
         app = "broker-lab"
         "app.kubernetes.io/name" = "broker-lab"
-        "app.kubernetes.io/component" = mode
+        "app.kubernetes.io/component" = actor
     }
 }
 
-_app_deployment = lambda mode: str, broker: str -> {str:any} {
-    _labels = _app_labels(mode)
+_app_deployment = lambda actor: str -> {str:any} {
+    _labels = _app_labels(actor)
     {
         apiVersion = "apps/v1"
         kind = "Deployment"
         metadata = {
-            name = "broker-lab-" + mode
+            name = "broker-lab-" + actor
             namespace = _lab_namespace
             labels = _labels
         }
@@ -31,8 +31,7 @@ _app_deployment = lambda mode: str, broker: str -> {str:any} {
                             name = "broker-lab"
                             image = _lab_image
                             args = [
-                                broker,
-                                mode,
+                                actor,
                                 "--metrics-addr", ":" + str(_lab_metrics_port),
                                 "--log-format", "json",
                             ]

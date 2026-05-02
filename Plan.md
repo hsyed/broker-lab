@@ -22,7 +22,7 @@ Start with RabbitMQ.
 - RabbitMQ runs in-cluster via the official RabbitMQ Cluster Operator.
 - Redpanda runs in-cluster via the Redpanda Operator when that phase starts.
 - One Go binary is built as a container and deployed to kind by Tilt.
-- Runtime behavior is selected by broker command and mode: `rabbitmq producer`, `rabbitmq consumer`, `redpanda producer`, or `redpanda consumer`.
+- Runtime behavior is selected by domain actor command: `traffic-generator`, `sms-backend`, `billing-processor`, or `sla-processor`.
 - Kubernetes manifests provide broker endpoints, credentials, queue/topic names, and mode-specific flags.
 - Kubernetes manifests are authored in KCL and rendered/applied by Tilt.
 - Use the operator path for both RabbitMQ and Redpanda.
@@ -115,7 +115,7 @@ Keep the first pass direct:
 
 - `params.k`: image name, namespaces, broker names, endpoint names, queue/topic names, resource defaults.
 - `rabbitmq.k`: `RabbitmqCluster` custom resource plus any RabbitMQ-specific app wiring.
-- `app.k`: a small helper for producer/consumer Deployments that share image, labels, env, ports, and probes.
+- `app.k`: a small helper for actor Deployments that share image, labels, env, ports, and probes.
 - `observability.k`: empty or minimal at first; add Prometheus/Grafana later.
 - `redpanda.k`: placeholder first, later Redpanda custom resources and topic resources.
 
@@ -135,7 +135,7 @@ Expected bootstrap and Tilt order:
 2. `hack/up` installs cert-manager.
 3. `hack/up` installs RabbitMQ Cluster Operator and Messaging Topology Operator.
 4. Tilt builds the Go app image with ko.
-5. Tilt renders/applies KCL for namespace, `RabbitmqCluster`, topology resources, producer, and consumer.
+5. Tilt renders/applies KCL for namespace, `RabbitmqCluster`, topology resources, traffic generator, and SMS backend.
 6. Later `hack/up` can install Redpanda Operator before KCL renders Redpanda custom resources.
 
 ## CLI Shape
@@ -143,10 +143,10 @@ Expected bootstrap and Tilt order:
 Use one binary everywhere:
 
 ```sh
-broker-lab rabbitmq producer
-broker-lab rabbitmq consumer
-broker-lab redpanda producer
-broker-lab redpanda consumer
+broker-lab traffic-generator
+broker-lab sms-backend
+broker-lab billing-processor
+broker-lab sla-processor
 ```
 
 Common config:
@@ -159,18 +159,18 @@ Common config:
 CLI package shape:
 
 - `cmd/broker-lab/main.go`: application entrypoint and top-level command wiring.
-- `cmd/broker-lab/runtime.go`: shared runtime, config, logging, health, metrics, and producer/consumer handlers.
-- `cmd/broker-lab/rabbitmq/command.go`: RabbitMQ top-level command and its producer/consumer subcommands.
-- `cmd/broker-lab/redpanda/command.go`: Redpanda top-level command and its producer/consumer subcommands.
+- `cmd/broker-lab/runtime.go`: shared runtime, config, logging, health, metrics, and actor handlers.
+- `cmd/broker-lab/rabbitmq/command.go`: RabbitMQ-backed actor commands: `traffic-generator` and `sms-backend`.
+- `cmd/broker-lab/redpanda/command.go`: Redpanda-backed actor commands: `billing-processor` and `sla-processor`.
 
 RabbitMQ config:
 
 ```sh
 --rabbit-url amqp://user:pass@rabbitmq.rabbitmq.svc.cluster.local:5672/
---rabbit-exchange lab.jobs
---rabbit-routing-key jobs
---rabbit-queue lab.jobs.main
---rabbit-dlx lab.jobs.dlx
+--rabbit-exchange sms.commands
+--rabbit-routing-key sms.send
+--rabbit-queue sms.commands.send
+--rabbit-dlx sms.commands.dlx
 --rabbit-prefetch 10
 ```
 
@@ -206,13 +206,12 @@ Deliverables:
 
 Stub behavior:
 
-- Accept broker commands `rabbitmq` and `redpanda`.
-- Accept `producer` and `consumer` subcommands under each broker.
+- Accept actor commands `traffic-generator`, `sms-backend`, `billing-processor`, and `sla-processor`.
 - Accept common flags such as `--metrics-addr` and `--log-format`.
-- Log the selected mode/config.
+- Log the selected actor/config.
 - Serve a basic `/healthz` endpoint.
 - Serve a basic `/metrics` endpoint, even if it only exposes build/runtime placeholders at first.
-- Exit clearly on unsupported broker command or mode.
+- Exit clearly on unsupported actor command.
 
 Image build:
 
@@ -273,10 +272,10 @@ Deliverables:
 Initial topology:
 
 ```text
-exchange: lab.jobs
-queue:    lab.jobs.main
-dlx:      lab.jobs.dlx
-queue:    lab.jobs.dead
+exchange: sms.commands
+queue:    sms.commands.send
+dlx:      sms.commands.dlx
+queue:    sms.commands.dead
 ```
 
 Acceptance checks:
@@ -284,13 +283,13 @@ Acceptance checks:
 - `rabbitmqclusters.rabbitmq.com` CRD exists.
 - `RabbitmqCluster` reports ready status.
 - RabbitMQ management UI is reachable.
-- Producer can publish to `lab.jobs`.
-- Consumer can receive from `lab.jobs.main`.
-- Failed messages can land in `lab.jobs.dead`.
+- Traffic generator can publish to `sms.commands`.
+- SMS backend can receive from `sms.commands.send`.
+- Failed commands can land in `sms.commands.dead`.
 
-## Phase 3: RabbitMQ Go Producer Mode
+## Phase 3: Traffic Generator Mode
 
-Build `cmd/broker-lab` with `rabbitmq producer`.
+Build `cmd/broker-lab` with `traffic-generator`.
 
 Features:
 
@@ -322,9 +321,9 @@ Lesson:
 
 Publisher confirms are the point where the producer can reason about broker acceptance. Ambiguous publish outcomes still require idempotency.
 
-## Phase 4: RabbitMQ Go Consumer
+## Phase 4: SMS Backend
 
-Build `cmd/broker-lab` with `rabbitmq consumer`.
+Build `cmd/broker-lab` with `sms-backend`.
 
 Features:
 
@@ -419,7 +418,7 @@ Move from single-node basics toward production-like concerns.
 Deliverables:
 
 - Scale `RabbitmqCluster` from one node to three nodes.
-- Quorum queue version of `lab.jobs.main`.
+- Quorum queue version of `sms.commands.send`.
 - Pod anti-affinity or topology spread.
 - PodDisruptionBudget.
 - Persistent volumes.
@@ -440,7 +439,7 @@ RabbitMQ in Kubernetes can work well, but it must be treated as a stateful clust
 
 ## Phase 7: Add Redpanda
 
-Only start this after RabbitMQ producer/consumer experiments are useful.
+Only start this after RabbitMQ traffic-generator/SMS-backend experiments are useful.
 
 Deliverables:
 
@@ -448,8 +447,8 @@ Deliverables:
 - Redpanda cluster custom resource rendered from KCL.
 - Topic custom resource for `lab.events` if supported by the chosen operator version.
 - Operator-created Redpanda StatefulSet, Services, and PVCs.
-- Extend `broker-lab redpanda producer`.
-- Extend `broker-lab redpanda consumer`.
+- Extend `broker-lab billing-processor`.
+- Extend `broker-lab sla-processor`.
 - Kafka-compatible Go client, likely `franz-go`.
 - Capture useful Redpanda custom resource status fields and operator events in the runbook.
 
@@ -547,7 +546,7 @@ Start with Phase 1 and Phase 2:
 2. Create Tiltfile.
 3. Deploy RabbitMQ.
 4. Expose the management UI.
-5. Add a minimal `broker-lab rabbitmq producer` mode that publishes one persistent message with publisher confirms.
-6. Add manifests for producer and consumer using the same image with different args.
+5. Add a minimal `broker-lab traffic-generator` mode that publishes one persistent `SendSMSCommand` with publisher confirms.
+6. Add manifests for `traffic-generator` and `sms-backend` using the same image with different args.
 
 Do not add Redpanda until RabbitMQ failure experiments are working.

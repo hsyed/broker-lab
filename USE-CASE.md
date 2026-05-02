@@ -1,6 +1,6 @@
 # SMS Backend Lab Use Case
 
-This lab is a tiny SMS backend built to make broker behavior impossible to ignore.
+This lab is a tiny async bulk SMS backend built to make broker behavior impossible to ignore.
 
 Not a slideware architecture. Not a production blueprint. A deliberately noisy machine for learning RabbitMQ, Redpanda, Go handlers, Kubernetes operators, and telemetry under pressure.
 
@@ -10,7 +10,7 @@ There are three actors.
 
 ### 1. Synthetic Traffic Generator
 
-The traffic generator injects `SMSCommand` messages into RabbitMQ.
+The traffic generator injects `SendSMSCommand` messages into RabbitMQ.
 
 It is fake client traffic with knobs. The knobs matter because the point is to create load shapes that make queues, lag, retries, latency, and failures visible.
 
@@ -35,12 +35,14 @@ The generator publishes to RabbitMQ:
 ```text
 exchange: sms.commands
 routing key: sms.send
-message: SMSCommand
+message: SendSMSCommand
 ```
 
 ### 2. SMSBackend
 
-`SMSBackend` consumes `SMSCommand` messages from RabbitMQ.
+`SMSBackend` consumes `SendSMSCommand` messages from RabbitMQ.
+
+The command is async and best effort. This is bulk SMS: cheap unit economics, no heroic per-message ceremony, but still a real SLA with clients. That tension is the whole fun little pressure cooker.
 
 For each command it performs a synthetic provider RPC. The RPC is intentionally annoying:
 
@@ -52,8 +54,8 @@ For each command it performs a synthetic provider RPC. The RPC is intentionally 
 
 After the fake RPC, `SMSBackend` publishes result events to Redpanda:
 
-- billing events for chargeable outcomes
-- success/failure events for SLA analysis
+- `SMSCommandProcessedEvent` events for the billing system
+- `SMSProviderEvent` events for a separate SLA-with-upstream system
 
 The RabbitMQ side is the work dispatcher. The Redpanda side is the event log.
 
@@ -65,8 +67,8 @@ They are downstream readers, not part of the first RabbitMQ lesson. We will deci
 
 For now, the important point is this:
 
-- billing reads billing events
-- SLA reads success/failure events
+- billing reads processed command events
+- SLA reads upstream/provider events and calculates whether client-facing SLA promises are getting spicy
 - both consume partitioned Redpanda topics
 - both expose lag, throughput, and handler telemetry
 
@@ -78,8 +80,8 @@ synthetic-traffic-generator
   -> RabbitMQ queue sms.commands.send
   -> SMSBackend
   -> synthetic provider RPC
-  -> Redpanda topic sms.billing.events
-  -> Redpanda topic sms.delivery.events
+  -> Redpanda topic sms.commands.processed
+  -> Redpanda topic sms.provider.events
   -> billing processor / SLA processor
 ```
 
@@ -104,18 +106,18 @@ How does partitioning by tenant behave?
 
 ## Keys And Partitioning
 
-Every message has a tenant key.
+Every message has a tenant id.
 
 ```text
-tenant_key = tenant id / customer id / account id
+tenant_id = client tenant / customer / account
 ```
 
-When `SMSBackend` writes to Redpanda, that tenant key becomes the Redpanda message key. That means tenant-local ordering should hold within a partition, and tenant distribution should become visible in topic partition metrics.
+When `SMSBackend` writes to Redpanda, that tenant id becomes the Redpanda message key. That means tenant-local ordering should hold within a partition, and tenant distribution should become visible in topic partition metrics.
 
 Early phases should keep this simple:
 
 ```text
-Redpanda key = tenant_key
+Redpanda key = tenant_id
 ```
 
 Later, we can make this more interesting with explicit sharding.
@@ -184,77 +186,84 @@ RabbitMQ is where we learn work-queue pressure. Queue depth, unacked messages, r
 Initial topics:
 
 ```text
-sms.billing.events
-sms.delivery.events
+sms.commands.processed
+sms.provider.events
 ```
 
-`sms.billing.events` is for chargeable/accounting outcomes.
+`sms.commands.processed` carries `SMSCommandProcessedEvent` events for the billing system.
 
-`sms.delivery.events` is for delivery success and failure analysis. This is the SLA stream for now.
+`sms.provider.events` carries `SMSProviderEvent` events for provider/upstream SLA analysis.
 
 Both use:
 
 ```text
-key = tenant_key
+key = tenant_id
 ```
 
 We can split or rename later if the demo asks for it. No need to cosplay a billing department before the pipeline exists.
 
 ## Message Contracts
 
-`SMSCommand`:
+The first pass keeps message contracts boring. Trace/correlation metadata can ride in broker headers and OpenTelemetry context later.
+
+`SendSMSCommand`:
 
 ```json
 {
-  "command_id": "cmd_01HR...",
-  "message_id": "msg_01HR...",
-  "tenant_key": "tenant_a",
+  "id": "cmd_01HR...",
+  "tenant_id": "tenant_a",
   "recipient": "+15551234567",
   "sender": "ACME",
   "body": "Your login code is 123456",
-  "requested_at": "2026-05-02T12:00:00Z",
-  "correlation_id": "corr_01HR...",
-  "traceparent": "00-..."
+  "requested_at": "2026-05-02T12:00:00Z"
 }
 ```
 
-Billing event:
+`SMSCommandProcessedEvent`:
 
 ```json
 {
-  "event_id": "evt_01HR...",
-  "message_id": "msg_01HR...",
   "command_id": "cmd_01HR...",
-  "tenant_key": "tenant_a",
+  "tenant_id": "tenant_a",
   "provider": "synthetic",
-  "status": "billable",
-  "price_micros": 7500,
-  "currency": "USD",
+  "provider_message_id": "provider_01HR...",
   "provider_duration_ms": 184,
-  "occurred_at": "2026-05-02T12:00:01Z",
-  "correlation_id": "corr_01HR..."
+  "request_at": "2026-05-02T12:00:00Z",
+  "processed_at": "2026-05-02T12:00:01Z"
 }
 ```
 
-Delivery event:
+`SMSProviderEvent`:
 
 ```json
 {
-  "event_id": "evt_01HR...",
-  "message_id": "msg_01HR...",
   "command_id": "cmd_01HR...",
-  "tenant_key": "tenant_a",
   "provider": "synthetic",
-  "outcome": "failed",
-  "error_class": "provider_timeout",
+  "provider_message_id": "provider_01HR...",
   "provider_duration_ms": 2400,
-  "attempt": 1,
-  "occurred_at": "2026-05-02T12:00:02Z",
-  "correlation_id": "corr_01HR..."
+  "status": "timeout",
+  "error_message": "provider timed out"
 }
 ```
 
 Do not put phone numbers, message bodies, or message ids into metric labels. Logs can carry ids. Metrics get bounded labels.
+
+Field meanings:
+
+- `id`: id of the requested send operation. Stable across attempts for the same command.
+- `command_id`: event-side reference back to the original command id.
+- `tenant_id`: client tenant/customer/account id. This becomes the Redpanda partition key.
+- `recipient`: synthetic destination phone number.
+- `sender`: synthetic sender id or originator.
+- `body`: synthetic SMS content.
+- `requested_at`: time the synthetic client created the async send command.
+- `provider`: upstream provider name. Usually `synthetic` in the lab.
+- `provider_message_id`: upstream provider's accepted message id for successful processing.
+- `provider_duration_ms`: provider call duration in milliseconds.
+- `request_at`: copied command request time for billing/client-SLA latency calculations.
+- `processed_at`: time `SMSBackend` finished a successful provider call.
+- `status`: bounded provider outcome such as `accepted`, `timeout`, `failed`, or `rate_limited`.
+- `error_message`: human-readable provider detail for logs and inspection, not for metric labels.
 
 ## Synthetic Provider RPC
 
@@ -298,7 +307,7 @@ Start with at-least-once.
 The `SMSBackend` loop should be:
 
 ```text
-consume SMSCommand from RabbitMQ
+consume SendSMSCommand from RabbitMQ
 run synthetic provider RPC
 publish result event or events to Redpanda
 ack RabbitMQ message only after the result publish succeeds
@@ -309,13 +318,13 @@ The useful failure case:
 ```text
 SMSBackend publishes to Redpanda
 SMSBackend crashes before acking RabbitMQ
-RabbitMQ redelivers the SMSCommand
+RabbitMQ redelivers the SendSMSCommand
 duplicate outcome is possible
 ```
 
 Good. That is the lesson.
 
-`message_id` / `command_id` are idempotency handles. We should make duplicates visible instead of pretending we avoided them with vibes.
+`id` / `command_id` are idempotency handles. We should make duplicates visible instead of pretending we avoided them with vibes.
 
 ## Telemetry
 
@@ -328,7 +337,7 @@ The system should answer blunt questions:
 - how slow is the synthetic provider?
 - what is the failure rate by class?
 - how often do we nack or redeliver?
-- are Redpanda billing and delivery topics receiving events?
+- are Redpanda processed-command and provider-event topics receiving events?
 - what is the downstream processor lag?
 - does the broker view match the app view?
 
@@ -364,10 +373,9 @@ Processor metrics, later:
 Useful labels:
 
 - `actor`
-- `tenant_key`, only if cardinality is intentionally bounded for the experiment
+- `tenant_id`, only if cardinality is intentionally bounded for the experiment
 - `provider`
-- `outcome`
-- `error_class`
+- `status`
 - `topic`
 - `queue`
 
@@ -376,11 +384,11 @@ Useful labels:
 A good trace should look like this:
 
 ```text
-generator publishes SMSCommand to RabbitMQ
-SMSBackend consumes SMSCommand
+generator publishes SendSMSCommand to RabbitMQ
+SMSBackend consumes SendSMSCommand
 SMSBackend handler runs
 synthetic provider RPC runs
-SMSBackend publishes billing/delivery event to Redpanda
+SMSBackend publishes SMSCommandProcessedEvent or SMSProviderEvent to Redpanda
 SMSBackend acks RabbitMQ message
 processor consumes Redpanda event, later
 ```
@@ -460,9 +468,9 @@ Provider experiments:
 
 Redpanda experiments:
 
-- verify tenant-key partitioning
-- replay billing events
-- replay delivery events
+- verify tenant-id partitioning
+- replay processed command events
+- replay provider events
 - slow down processors and watch lag
 - compare lag by topic and partition
 
@@ -478,7 +486,7 @@ Late sharding experiments:
 
 Phase 1:
 
-- traffic generator publishes `SMSCommand` messages to RabbitMQ
+- traffic generator publishes `SendSMSCommand` messages to RabbitMQ
 - `SMSBackend` consumes and logs commands
 - expose basic metrics
 
@@ -491,7 +499,7 @@ Phase 2:
 Phase 3:
 
 - add Redpanda
-- publish billing and delivery events with `tenant_key` as the Redpanda key
+- publish `SMSCommandProcessedEvent` and `SMSProviderEvent` events with `tenant_id` as the Redpanda key
 
 Phase 4:
 

@@ -8,6 +8,6 @@ items = [
             name = _lab_namespace
         }
     }
-    _app_deployment("producer", "rabbitmq")
-    _app_deployment("consumer", "rabbitmq")
+    _app_deployment("traffic-generator")
+    _app_deployment("sms-backend")
 ] + _rabbitmq_resources + _redpanda_resources + _observability_resources

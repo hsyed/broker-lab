@@ -13,8 +13,7 @@ import (
 )
 
 type config struct {
-	broker      string
-	mode        string
+	actor       string
 	metricsAddr string
 	logFormat   string
 }
@@ -23,8 +22,7 @@ func run(ctx context.Context, cfg config) error {
 	logger := newLogger(cfg.logFormat)
 	logger.Info("starting broker-lab",
 		"version", version,
-		"mode", cfg.mode,
-		"broker", cfg.broker,
+		"actor", cfg.actor,
 		"metrics_addr", cfg.metricsAddr,
 	)
 
@@ -85,29 +83,28 @@ func runtimeFlags() []cli.Flag {
 	}
 }
 
-func configFromCommand(cmd *cli.Command, broker string, mode string) config {
+func configFromCommand(cmd *cli.Command, actor string) config {
 	return config{
-		broker:      broker,
-		mode:        mode,
+		actor:       actor,
 		metricsAddr: cmd.String("metrics-addr"),
 		logFormat:   cmd.String("log-format"),
 	}
 }
 
-func rabbitMQProducer(ctx context.Context, cmd *cli.Command) error {
-	return run(ctx, configFromCommand(cmd, "rabbitmq", "producer"))
+func trafficGenerator(ctx context.Context, cmd *cli.Command) error {
+	return run(ctx, configFromCommand(cmd, "traffic-generator"))
 }
 
-func rabbitMQConsumer(ctx context.Context, cmd *cli.Command) error {
-	return run(ctx, configFromCommand(cmd, "rabbitmq", "consumer"))
+func smsBackend(ctx context.Context, cmd *cli.Command) error {
+	return run(ctx, configFromCommand(cmd, "sms-backend"))
 }
 
-func redpandaProducer(ctx context.Context, cmd *cli.Command) error {
-	return run(ctx, configFromCommand(cmd, "redpanda", "producer"))
+func billingProcessor(ctx context.Context, cmd *cli.Command) error {
+	return run(ctx, configFromCommand(cmd, "billing-processor"))
 }
 
-func redpandaConsumer(ctx context.Context, cmd *cli.Command) error {
-	return run(ctx, configFromCommand(cmd, "redpanda", "consumer"))
+func slaProcessor(ctx context.Context, cmd *cli.Command) error {
+	return run(ctx, configFromCommand(cmd, "sla-processor"))
 }
 
 func newLogger(format string) *slog.Logger {
@@ -129,9 +126,8 @@ func routes(cfg config, logger *slog.Logger) http.Handler {
 		w.Header().Set("content-type", "text/plain; version=0.0.4; charset=utf-8")
 		metricName := "broker_lab_info"
 		labels := fmt.Sprintf(
-			`mode="%s",broker="%s",version="%s"`,
-			escapeLabel(cfg.mode),
-			escapeLabel(cfg.broker),
+			`actor="%s",version="%s"`,
+			escapeLabel(cfg.actor),
 			escapeLabel(version),
 		)
 		fmt.Fprintf(w, "# HELP %s Broker lab stub build/runtime information.\n", metricName)

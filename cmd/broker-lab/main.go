@@ -21,11 +21,13 @@ func main() {
 
 	cmd := &cli.Command{
 		Name:    "broker-lab",
-		Usage:   "run broker learning lab producers and consumers",
+		Usage:   "run the SMS broker learning lab actors",
 		Version: version,
 		Commands: []*cli.Command{
-			rabbitmq.Command(runtimeFlags, rabbitMQProducer, rabbitMQConsumer),
-			redpanda.Command(runtimeFlags, redpandaProducer, redpandaConsumer),
+			rabbitmq.TrafficGeneratorCommand(runtimeFlags, trafficGenerator),
+			rabbitmq.SMSBackendCommand(runtimeFlags, smsBackend),
+			redpanda.BillingProcessorCommand(runtimeFlags, billingProcessor),
+			redpanda.SLAProcessorCommand(runtimeFlags, slaProcessor),
 		},
 		Suggest: true,
 	}

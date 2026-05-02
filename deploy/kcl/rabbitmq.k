@@ -32,12 +32,12 @@ _rabbitmq_resources = [
 
     # --- exchanges ---
 
-    # lab.jobs: primary exchange producers publish to.
+    # sms.commands: primary exchange traffic generators publish to.
     {
         apiVersion = "rabbitmq.com/v1beta1"
         kind = "Exchange"
         metadata = {
-            name      = "lab-jobs"
+            name      = "sms-commands"
             namespace = _rabbitmq_namespace
         }
         spec = {
@@ -49,12 +49,12 @@ _rabbitmq_resources = [
         }
     }
 
-    # lab.jobs.dlx: dead-letter exchange; receives rejected/expired messages.
+    # sms.commands.dlx: dead-letter exchange; receives rejected/expired commands.
     {
         apiVersion = "rabbitmq.com/v1beta1"
         kind = "Exchange"
         metadata = {
-            name      = "lab-jobs-dlx"
+            name      = "sms-commands-dlx"
             namespace = _rabbitmq_namespace
         }
         spec = {
@@ -68,12 +68,12 @@ _rabbitmq_resources = [
 
     # --- queues ---
 
-    # lab.jobs.main: durable work queue; dead letters route to lab.jobs.dlx.
+    # sms.commands.send: durable work queue; dead letters route to sms.commands.dlx.
     {
         apiVersion = "rabbitmq.com/v1beta1"
         kind = "Queue"
         metadata = {
-            name      = "lab-jobs-main"
+            name      = "sms-commands-send"
             namespace = _rabbitmq_namespace
         }
         spec = {
@@ -88,12 +88,12 @@ _rabbitmq_resources = [
         }
     }
 
-    # lab.jobs.dead: holds messages that exhausted consumer retries.
+    # sms.commands.dead: holds commands that exhausted backend retries.
     {
         apiVersion = "rabbitmq.com/v1beta1"
         kind = "Queue"
         metadata = {
-            name      = "lab-jobs-dead"
+            name      = "sms-commands-dead"
             namespace = _rabbitmq_namespace
         }
         spec = {
@@ -106,12 +106,12 @@ _rabbitmq_resources = [
 
     # --- bindings ---
 
-    # Route published messages: lab.jobs -> lab.jobs.main.
+    # Route send commands: sms.commands -> sms.commands.send.
     {
         apiVersion = "rabbitmq.com/v1beta1"
         kind = "Binding"
         metadata = {
-            name      = "lab-jobs-main-binding"
+            name      = "sms-commands-send-binding"
             namespace = _rabbitmq_namespace
         }
         spec = {
@@ -124,12 +124,12 @@ _rabbitmq_resources = [
         }
     }
 
-    # Route dead letters: lab.jobs.dlx -> lab.jobs.dead.
+    # Route dead letters: sms.commands.dlx -> sms.commands.dead.
     {
         apiVersion = "rabbitmq.com/v1beta1"
         kind = "Binding"
         metadata = {
-            name      = "lab-jobs-dead-binding"
+            name      = "sms-commands-dead-binding"
             namespace = _rabbitmq_namespace
         }
         spec = {

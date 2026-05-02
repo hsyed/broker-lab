@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cluster_name="${KIND_CLUSTER_NAME:-broker-lab}"
+config="${KIND_CONFIG:-deploy/kind/cluster.yaml}"
+
+if ! kind get clusters | grep -qx "${cluster_name}"; then
+  kind create cluster --name "${cluster_name}" --config "${config}"
+fi
+
+tilt up

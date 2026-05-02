@@ -22,7 +22,7 @@ Start with RabbitMQ.
 - RabbitMQ runs in-cluster via the official RabbitMQ Cluster Operator.
 - Redpanda runs in-cluster via the Redpanda Operator when that phase starts.
 - One Go binary is built as a container and deployed to kind by Tilt.
-- Runtime behavior is selected by CLI mode: `producer` or `consumer`.
+- Runtime behavior is selected by broker command and mode: `rabbitmq producer`, `rabbitmq consumer`, `redpanda producer`, or `redpanda consumer`.
 - Kubernetes manifests provide broker endpoints, credentials, queue/topic names, and mode-specific flags.
 - Kubernetes manifests are authored in KCL and rendered/applied by Tilt.
 - Use the operator path for both RabbitMQ and Redpanda.
@@ -77,19 +77,19 @@ Target structure:
 .
 ├── Plan.md
 ├── Tiltfile
+├── .ko.yaml
 ├── go.mod
 ├── hack
 │   ├── up
 │   └── down
 ├── cmd
 │   └── broker-lab
-│       └── main.go
-├── internal
-│   ├── config
-│   ├── log
-│   ├── metrics
-│   ├── rabbit
-│   └── redpanda
+│       ├── main.go
+│       ├── runtime.go
+│       ├── rabbitmq
+│       │   └── command.go
+│       └── redpanda
+│           └── command.go
 ├── deploy
 │   ├── kind
 │   │   └── cluster.yaml
@@ -141,17 +141,25 @@ Expected Tilt order:
 Use one binary everywhere:
 
 ```sh
-broker-lab producer --broker rabbitmq
-broker-lab consumer --broker rabbitmq
+broker-lab rabbitmq producer
+broker-lab rabbitmq consumer
+broker-lab redpanda producer
+broker-lab redpanda consumer
 ```
 
 Common config:
 
 ```sh
---broker rabbitmq|redpanda
 --metrics-addr :9090
 --log-format json
 ```
+
+CLI package shape:
+
+- `cmd/broker-lab/main.go`: application entrypoint and top-level command wiring.
+- `cmd/broker-lab/runtime.go`: shared runtime, config, logging, health, metrics, and producer/consumer handlers.
+- `cmd/broker-lab/rabbitmq/command.go`: RabbitMQ top-level command and its producer/consumer subcommands.
+- `cmd/broker-lab/redpanda/command.go`: Redpanda top-level command and its producer/consumer subcommands.
 
 RabbitMQ config:
 
@@ -185,26 +193,31 @@ Deliverables:
 - `deploy/kind/cluster.yaml`
 - kind cluster with one control-plane and three worker nodes.
 - `Tiltfile`
+- `.ko.yaml`
 - `go.mod`
 - `cmd/broker-lab/main.go`
-- `Dockerfile`
+- `cmd/broker-lab/runtime.go`
+- `cmd/broker-lab/rabbitmq/command.go`
+- `cmd/broker-lab/redpanda/command.go`
 - namespace for the lab
-- stub `broker-lab` Go binary built into an image and deployed through Tilt
+- stub `broker-lab` Go binary built into an image with `ko` and deployed through Tilt
 
 Stub behavior:
 
-- Accept `producer` and `consumer` modes.
-- Accept common flags such as `--broker`, `--metrics-addr`, and `--log-format`.
+- Accept broker commands `rabbitmq` and `redpanda`.
+- Accept `producer` and `consumer` subcommands under each broker.
+- Accept common flags such as `--metrics-addr` and `--log-format`.
 - Log the selected mode/config.
 - Serve a basic `/healthz` endpoint.
 - Serve a basic `/metrics` endpoint, even if it only exposes build/runtime placeholders at first.
-- Exit clearly on unsupported mode or broker.
+- Exit clearly on unsupported broker command or mode.
 
 Image build:
 
-- Use a Dockerfile that compiles the binary with `go build`.
-- Tilt should build the image from local source and load it into kind.
+- Use `ko` to compile and package the Go binary.
+- Tilt should invoke `ko build --local` from local source and load the image into kind.
 - Do not rely on a prebuilt binary copied from the host.
+- Do not keep a Dockerfile for the app unless a later experiment specifically needs one.
 
 Commands to support:
 
@@ -235,7 +248,7 @@ kind delete cluster --name broker-lab
 Acceptance checks:
 
 - kind cluster starts cleanly.
-- Tilt builds the `broker-lab` image using `go build`.
+- Tilt builds the `broker-lab` image using `ko`.
 - Tilt deploys the stub `broker-lab` container.
 - Logs are visible in Tilt.
 - `/healthz` is reachable through a Tilt port-forward.
@@ -275,7 +288,7 @@ Acceptance checks:
 
 ## Phase 3: RabbitMQ Go Producer Mode
 
-Build `cmd/broker-lab` with `producer --broker rabbitmq`.
+Build `cmd/broker-lab` with `rabbitmq producer`.
 
 Features:
 
@@ -309,7 +322,7 @@ Publisher confirms are the point where the producer can reason about broker acce
 
 ## Phase 4: RabbitMQ Go Consumer
 
-Build `cmd/broker-lab` with `consumer --broker rabbitmq`.
+Build `cmd/broker-lab` with `rabbitmq consumer`.
 
 Features:
 
@@ -433,8 +446,8 @@ Deliverables:
 - Redpanda cluster custom resource rendered from KCL.
 - Topic custom resource for `lab.events` if supported by the chosen operator version.
 - Operator-created Redpanda StatefulSet, Services, and PVCs.
-- Extend `broker-lab producer --broker redpanda`.
-- Extend `broker-lab consumer --broker redpanda`.
+- Extend `broker-lab redpanda producer`.
+- Extend `broker-lab redpanda consumer`.
 - Kafka-compatible Go client, likely `franz-go`.
 - Capture useful Redpanda custom resource status fields and operator events in the runbook.
 
@@ -532,7 +545,7 @@ Start with Phase 1 and Phase 2:
 2. Create Tiltfile.
 3. Deploy RabbitMQ.
 4. Expose the management UI.
-5. Add a minimal `broker-lab producer --broker rabbitmq` mode that publishes one persistent message with publisher confirms.
+5. Add a minimal `broker-lab rabbitmq producer` mode that publishes one persistent message with publisher confirms.
 6. Add manifests for producer and consumer using the same image with different args.
 
 Do not add Redpanda until RabbitMQ failure experiments are working.

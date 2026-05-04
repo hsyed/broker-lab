@@ -1,16 +1,24 @@
-_rmq_cluster_ref = {
-    name = _rabbitmq_cluster_name
-}
+_rabbitmq_namespace    = "rabbitmq"
+_rabbitmq_cluster_name = "rabbitmq"
+_rabbitmq_vhost        = "/"
+_rabbitmq_host         = _rabbitmq_cluster_name + "." + _rabbitmq_namespace + ".svc.cluster.local"
+_rabbitmq_port         = "5672"
+_rabbitmq_user_secret  = _rabbitmq_cluster_name + "-default-user"
 
-_rabbitmq_resources = [
-    # Namespace for the broker cluster and topology resources.
+_rabbitmq_exchange = "sms.commands"
+_rabbitmq_queue    = "sms.commands"
+_rabbitmq_dlx      = "sms.commands.dlx"
+_rabbitmq_dlq      = "sms.commands.dead"
+_rabbitmq_dlq_key  = "dead"
+
+_rmq_cluster_ref = {name = _rabbitmq_cluster_name}
+
+_rabbitmq_cluster_resources = [
     {
         apiVersion = "v1"
         kind = "Namespace"
-        metadata = {name = _rabbitmq_namespace}
+        metadata.name = _rabbitmq_namespace
     }
-
-    # Single-node RabbitmqCluster.  Scale to 3 in Phase 6.
     {
         apiVersion = "rabbitmq.com/v1beta1"
         kind = "RabbitmqCluster"
@@ -19,22 +27,18 @@ _rabbitmq_resources = [
             namespace = _rabbitmq_namespace
         }
         spec = {
-            replicas = 1
+            replicas = _config.rabbitmq.replicas
             resources = {
                 requests = {cpu = "500m",  memory = "1Gi"}
                 limits   = {cpu = "1000m", memory = "2Gi"}
             }
-            persistence = {
-                storage = "1Gi"
-            }
-            rabbitmq = {
-                additionalConfig = "prometheus.return_per_object_metrics = true"
-            }
+            persistence.storage = "1Gi"
+            rabbitmq.additionalConfig = "prometheus.return_per_object_metrics = true"
         }
     }
+]
 
-    # --- exchanges ---
-
+_rabbitmq_topology_resources = [
     # sms.commands: primary exchange traffic generators publish to.
     {
         apiVersion = "rabbitmq.com/v1beta1"
@@ -68,8 +72,6 @@ _rabbitmq_resources = [
             rabbitmqClusterReference = _rmq_cluster_ref
         }
     }
-
-    # --- queues ---
 
     # sms.commands: durable work queue; dead letters route to sms.commands.dlx.
     {
@@ -107,9 +109,7 @@ _rabbitmq_resources = [
         }
     }
 
-    # --- bindings ---
-
-    # Fan out send commands: sms.commands -> sms.commands.
+    # sms.commands -> sms.commands (fanout).
     {
         apiVersion = "rabbitmq.com/v1beta1"
         kind = "Binding"
@@ -126,7 +126,7 @@ _rabbitmq_resources = [
         }
     }
 
-    # Route dead letters: sms.commands.dlx -> sms.commands.dead.
+    # sms.commands.dlx -> sms.commands.dead (dead-letter routing).
     {
         apiVersion = "rabbitmq.com/v1beta1"
         kind = "Binding"

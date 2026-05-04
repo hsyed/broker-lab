@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Marker: if the redpanda-system namespace already exists, the entire infra
+# (cert-manager, RabbitMQ operators, Redpanda Operator) is assumed to
+# already be installed. Delete the namespace or pass FORCE=1 to re-run.
+if kubectl get namespace redpanda-system &>/dev/null && [[ "${FORCE:-}" != "1" ]]; then
+  echo "redpanda-system namespace exists -- skipping cluster-level infra setup"
+  echo "Set FORCE=1 or delete the redpanda-system namespace to re-run."
+  exit 0
+fi
+
 # Install cluster-level prerequisites that Tilt expects to already exist:
 # cert-manager plus the RabbitMQ cluster and topology operators.
 cert_manager_version="${CERT_MANAGER_VERSION:-v1.20.2}"
@@ -37,3 +46,19 @@ kubectl wait \
   --timeout=180s \
   deployment/messaging-topology-operator \
   -n rabbitmq-system
+
+# Redpanda Operator (Helm chart from the Redpanda Helm repo)
+redpanda_operator_version="${REDPANDA_OPERATOR_VERSION:-v26.1.3}"
+
+helm repo add redpanda https://charts.redpanda.com 2>/dev/null || true
+helm upgrade --install redpanda-controller redpanda/operator \
+  --namespace redpanda-system \
+  --create-namespace \
+  --version "${redpanda_operator_version}" \
+  --set crds.enabled=true
+
+kubectl wait \
+  --for=condition=Available \
+  --timeout=180s \
+  deployment/redpanda-controller-operator \
+  -n redpanda-system

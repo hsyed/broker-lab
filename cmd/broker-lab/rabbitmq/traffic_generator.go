@@ -97,6 +97,7 @@ func (tg *trafficGenerator) start(ctx context.Context) error {
 		"tenant_count", tg.tenantCount,
 	)
 
+	// TODO this needs proper supervision
 	var wg sync.WaitGroup
 	for i := range tg.loops {
 		wg.Add(1)

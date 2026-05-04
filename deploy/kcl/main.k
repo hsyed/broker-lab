@@ -10,7 +10,4 @@ _lab_namespace_resources = [] if _lab_namespace == _rabbitmq_namespace else [
     }
 ]
 
-items = _rabbitmq_resources + _lab_namespace_resources + [
-    _app_deployment("traffic-generator")
-    _app_deployment("sms-backend")
-] + _redpanda_resources + _observability_resources
+items = _rabbitmq_resources + _lab_namespace_resources + [_app_deployment(a) for a in _actors] + _redpanda_resources + _observability_resources

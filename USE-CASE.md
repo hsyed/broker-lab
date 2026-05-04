@@ -34,7 +34,6 @@ The generator publishes to RabbitMQ:
 
 ```text
 exchange: sms.commands
-routing key: sms.send
 message: SendSMSCommand
 ```
 
@@ -149,12 +148,11 @@ Initial topology:
 
 ```text
 exchange: sms.commands
-type: direct
+type: fanout
 durable: true
 
 queue: sms.commands.send
 durable: true
-routing key: sms.send
 ```
 
 Dead-letter topology, after the first useful loop:

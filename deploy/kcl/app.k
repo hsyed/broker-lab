@@ -6,6 +6,56 @@ _app_labels = lambda actor: str -> {str:str} {
     }
 }
 
+_rabbitmq_args = [
+    "--rabbit-exchange", _rabbitmq_exchange,
+    "--rabbit-queue", _rabbitmq_queue,
+    "--rabbit-dlx", _rabbitmq_dlx,
+    "--rabbit-dlq-key", _rabbitmq_dlq_key,
+]
+
+_app_args = lambda actor: str -> [str] {
+    [
+        actor,
+        "--metrics-addr", ":" + str(_lab_metrics_port),
+        "--log-format", "json",
+    ] + (_rabbitmq_args + [
+        "--generators", str(_traffic_generators),
+        "--tokens-per-minute", str(_traffic_tokens_per_minute),
+        "--tenant-count", str(_traffic_tenant_count),
+    ] if actor == "traffic-generator" else _rabbitmq_args + [
+        "--rabbit-prefetch", str(_sms_backend_prefetch),
+    ] if actor == "sms-backend" else [])
+}
+
+_rabbitmq_env = [
+    {
+        name = "RABBITMQ_USERNAME"
+        valueFrom = {
+            secretKeyRef = {
+                name = _rabbitmq_user_secret
+                key  = "username"
+            }
+        }
+    }
+    {
+        name = "RABBITMQ_PASSWORD"
+        valueFrom = {
+            secretKeyRef = {
+                name = _rabbitmq_user_secret
+                key  = "password"
+            }
+        }
+    }
+    {
+        name  = "RABBITMQ_HOST"
+        value = _rabbitmq_host
+    }
+    {
+        name  = "RABBITMQ_PORT"
+        value = _rabbitmq_port
+    }
+]
+
 _app_deployment = lambda actor: str -> {str:any} {
     _labels = _app_labels(actor)
     {
@@ -30,11 +80,8 @@ _app_deployment = lambda actor: str -> {str:any} {
                         {
                             name = "broker-lab"
                             image = _lab_image
-                            args = [
-                                actor,
-                                "--metrics-addr", ":" + str(_lab_metrics_port),
-                                "--log-format", "json",
-                            ]
+                            args = _app_args(actor)
+                            env = _rabbitmq_env
                             ports = [
                                 {
                                     name = "http"

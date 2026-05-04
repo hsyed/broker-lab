@@ -43,7 +43,7 @@ _rabbitmq_resources = [
         spec = {
             name                     = _rabbitmq_exchange
             vhost                    = _rabbitmq_vhost
-            type                     = "direct"
+            type                     = "fanout"
             durable                  = True
             rabbitmqClusterReference = _rmq_cluster_ref
         }
@@ -82,7 +82,7 @@ _rabbitmq_resources = [
             durable = True
             arguments = {
                 "x-dead-letter-exchange"    = _rabbitmq_dlx
-                "x-dead-letter-routing-key" = _rabbitmq_routing_key
+                "x-dead-letter-routing-key" = _rabbitmq_dlq_key
             }
             rabbitmqClusterReference = _rmq_cluster_ref
         }
@@ -106,7 +106,7 @@ _rabbitmq_resources = [
 
     # --- bindings ---
 
-    # Route send commands: sms.commands -> sms.commands.send.
+    # Fan out send commands: sms.commands -> sms.commands.send.
     {
         apiVersion = "rabbitmq.com/v1beta1"
         kind = "Binding"
@@ -119,7 +119,6 @@ _rabbitmq_resources = [
             destination      = _rabbitmq_queue
             destinationType  = "queue"
             vhost            = _rabbitmq_vhost
-            routingKey       = _rabbitmq_routing_key
             rabbitmqClusterReference = _rmq_cluster_ref
         }
     }
@@ -137,7 +136,7 @@ _rabbitmq_resources = [
             destination      = _rabbitmq_dlq
             destinationType  = "queue"
             vhost            = _rabbitmq_vhost
-            routingKey       = _rabbitmq_routing_key
+            routingKey       = _rabbitmq_dlq_key
             rabbitmqClusterReference = _rmq_cluster_ref
         }
     }

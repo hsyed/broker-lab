@@ -1,6 +1,6 @@
 apiVersion = "v1"
 kind = "List"
-items = [
+_lab_namespace_resources = [] if _lab_namespace == _rabbitmq_namespace else [
     {
         apiVersion = "v1"
         kind = "Namespace"
@@ -8,6 +8,9 @@ items = [
             name = _lab_namespace
         }
     }
+]
+
+items = _rabbitmq_resources + _lab_namespace_resources + [
     _app_deployment("traffic-generator")
     _app_deployment("sms-backend")
-] + _rabbitmq_resources + _redpanda_resources + _observability_resources
+] + _redpanda_resources + _observability_resources

@@ -23,11 +23,31 @@ func main() {
 		Name:    "broker-lab",
 		Usage:   "run the SMS broker learning lab actors",
 		Version: version,
+		Flags: []cli.Flag{
+			&cli.StringFlag{
+				Name:  "metrics-addr",
+				Usage: "address for /healthz and /metrics",
+				Value: ":9090",
+			},
+			&cli.StringFlag{
+				Name:  "log-format",
+				Usage: "log format: json or text",
+				Value: "json",
+				Validator: func(value string) error {
+					switch value {
+					case "json", "text":
+						return nil
+					default:
+						return fmt.Errorf("unsupported log format %q: expected json or text", value)
+					}
+				},
+			},
+		},
 		Commands: []*cli.Command{
-			rabbitmq.TrafficGeneratorCommand(runtimeFlags, trafficGenerator),
-			rabbitmq.SMSBackendCommand(runtimeFlags, smsBackend),
-			redpanda.BillingProcessorCommand(runtimeFlags, billingProcessor),
-			redpanda.SLAProcessorCommand(runtimeFlags, slaProcessor),
+			rabbitmq.TrafficGeneratorCommand(version),
+			// rabbitmq.SMSBackendCommand(version),
+			redpanda.BillingProcessorCommand(version),
+			redpanda.SLAProcessorCommand(version),
 		},
 		Suggest: true,
 	}

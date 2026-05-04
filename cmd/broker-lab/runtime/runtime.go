@@ -1,4 +1,4 @@
-package main
+package runtime
 
 import (
 	"context"
@@ -12,29 +12,39 @@ import (
 	"github.com/urfave/cli/v3"
 )
 
-type config struct {
-	actor       string
-	metricsAddr string
-	logFormat   string
+type Config struct {
+	Actor       string
+	MetricsAddr string
+	LogFormat   string
+	Version     string
 }
 
-func run(ctx context.Context, cfg config) error {
-	logger := newLogger(cfg.logFormat)
+func ConfigFromCommand(cmd *cli.Command, actor string, version string) Config {
+	return Config{
+		Actor:       actor,
+		MetricsAddr: cmd.String("metrics-addr"),
+		LogFormat:   cmd.String("log-format"),
+		Version:     version,
+	}
+}
+
+func Run(ctx context.Context, cfg Config) error {
+	logger := NewLogger(cfg.LogFormat)
 	logger.Info("starting broker-lab",
-		"version", version,
-		"actor", cfg.actor,
-		"metrics_addr", cfg.metricsAddr,
+		"version", cfg.Version,
+		"actor", cfg.Actor,
+		"metrics_addr", cfg.MetricsAddr,
 	)
 
 	server := &http.Server{
-		Addr:              cfg.metricsAddr,
+		Addr:              cfg.MetricsAddr,
 		Handler:           routes(cfg, logger),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("serving health and metrics", "addr", cfg.metricsAddr)
+		logger.Info("serving health and metrics", "addr", cfg.MetricsAddr)
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			errCh <- err
 			return
@@ -60,54 +70,7 @@ func run(ctx context.Context, cfg config) error {
 	return nil
 }
 
-func runtimeFlags() []cli.Flag {
-	return []cli.Flag{
-		&cli.StringFlag{
-			Name:  "metrics-addr",
-			Usage: "address for /healthz and /metrics",
-			Value: ":9090",
-		},
-		&cli.StringFlag{
-			Name:  "log-format",
-			Usage: "log format: json or text",
-			Value: "json",
-			Validator: func(value string) error {
-				switch value {
-				case "json", "text":
-					return nil
-				default:
-					return fmt.Errorf("unsupported log format %q: expected json or text", value)
-				}
-			},
-		},
-	}
-}
-
-func configFromCommand(cmd *cli.Command, actor string) config {
-	return config{
-		actor:       actor,
-		metricsAddr: cmd.String("metrics-addr"),
-		logFormat:   cmd.String("log-format"),
-	}
-}
-
-func trafficGenerator(ctx context.Context, cmd *cli.Command) error {
-	return run(ctx, configFromCommand(cmd, "traffic-generator"))
-}
-
-func smsBackend(ctx context.Context, cmd *cli.Command) error {
-	return run(ctx, configFromCommand(cmd, "sms-backend"))
-}
-
-func billingProcessor(ctx context.Context, cmd *cli.Command) error {
-	return run(ctx, configFromCommand(cmd, "billing-processor"))
-}
-
-func slaProcessor(ctx context.Context, cmd *cli.Command) error {
-	return run(ctx, configFromCommand(cmd, "sla-processor"))
-}
-
-func newLogger(format string) *slog.Logger {
+func NewLogger(format string) *slog.Logger {
 	opts := &slog.HandlerOptions{Level: slog.LevelInfo}
 	if format == "text" {
 		return slog.New(slog.NewTextHandler(os.Stdout, opts))
@@ -115,7 +78,7 @@ func newLogger(format string) *slog.Logger {
 	return slog.New(slog.NewJSONHandler(os.Stdout, opts))
 }
 
-func routes(cfg config, logger *slog.Logger) http.Handler {
+func routes(cfg Config, logger *slog.Logger) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("content-type", "text/plain; charset=utf-8")
@@ -127,8 +90,8 @@ func routes(cfg config, logger *slog.Logger) http.Handler {
 		metricName := "broker_lab_info"
 		labels := fmt.Sprintf(
 			`actor="%s",version="%s"`,
-			escapeLabel(cfg.actor),
-			escapeLabel(version),
+			escapeLabel(cfg.Actor),
+			escapeLabel(cfg.Version),
 		)
 		fmt.Fprintf(w, "# HELP %s Broker lab stub build/runtime information.\n", metricName)
 		fmt.Fprintf(w, "# TYPE %s gauge\n", metricName)

@@ -168,7 +168,6 @@ RabbitMQ config:
 ```sh
 --rabbit-url amqp://user:pass@rabbitmq.rabbitmq.svc.cluster.local:5672/
 --rabbit-exchange sms.commands
---rabbit-routing-key sms.send
 --rabbit-queue sms.commands.send
 --rabbit-dlx sms.commands.dlx
 --rabbit-prefetch 10

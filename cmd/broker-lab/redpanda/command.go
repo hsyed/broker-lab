@@ -1,23 +1,29 @@
 package redpanda
 
-import "github.com/urfave/cli/v3"
+import (
+	"context"
 
-type flagSet func() []cli.Flag
+	labruntime "broker-lab/cmd/broker-lab/runtime"
 
-func BillingProcessorCommand(flags flagSet, action cli.ActionFunc) *cli.Command {
+	"github.com/urfave/cli/v3"
+)
+
+func BillingProcessorCommand(version string) *cli.Command {
 	return &cli.Command{
-		Name:   "billing-processor",
-		Usage:  "consume SMSCommandProcessedEvent records from Redpanda for billing",
-		Flags:  flags(),
-		Action: action,
+		Name:  "billing-processor",
+		Usage: "consume SMSCommandProcessedEvent records from Redpanda for billing",
+		Action: func(ctx context.Context, cmd *cli.Command) error {
+			return labruntime.Run(ctx, labruntime.ConfigFromCommand(cmd, "billing-processor", version))
+		},
 	}
 }
 
-func SLAProcessorCommand(flags flagSet, action cli.ActionFunc) *cli.Command {
+func SLAProcessorCommand(version string) *cli.Command {
 	return &cli.Command{
-		Name:   "sla-processor",
-		Usage:  "consume SMSProviderEvent records from Redpanda for SLA analysis",
-		Flags:  flags(),
-		Action: action,
+		Name:  "sla-processor",
+		Usage: "consume SMSProviderEvent records from Redpanda for SLA analysis",
+		Action: func(ctx context.Context, cmd *cli.Command) error {
+			return labruntime.Run(ctx, labruntime.ConfigFromCommand(cmd, "sla-processor", version))
+		},
 	}
 }

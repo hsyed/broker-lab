@@ -23,9 +23,11 @@ type SendSMSCommand struct {
 
 // SMSCommandProcessedEvent is written to Redpanda for billing after SMSBackend finishes provider processing.
 //
-// This is the billing-facing "we did the work" event. It does not imply a
-// perfect end-user delivery guarantee; the product is async bulk SMS with a
-// measurable client SLA.
+// This is the billing-facing "we did the work" (or tried to) event. It does
+// not imply a perfect end-user delivery guarantee; the product is async bulk
+// SMS with a measurable client SLA. The Status field lets billing distinguish
+// successful delivery from provider errors, invalid recipients, and other
+// outcomes.
 type SMSCommandProcessedEvent struct {
 	// CommandId links this processed event to the original SendSMSCommand.
 	CommandId string `json:"command_id"`
@@ -37,6 +39,9 @@ type SMSCommandProcessedEvent struct {
 	ProviderMessageID string `json:"provider_message_id"`
 	// ProviderDurationMS is how long the provider call took in milliseconds.
 	ProviderDurationMS int64 `json:"provider_duration_ms"`
+	// Status is the outcome of provider processing: accepted, timeout,
+	// rate_limited, invalid_recipient, failed, etc.
+	Status string `json:"status"`
 	// RequestedAt is copied from the original command so processors can calculate client-facing latency.
 	RequestedAt time.Time `json:"request_at"`
 	// ProcessedAt records when SMSBackend finished processing the command.

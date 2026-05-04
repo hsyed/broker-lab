@@ -2,3 +2,4 @@
 - app namespace should not be rabbitmq
 - app infra CRDs should probaly go into <APP-NAME>-infra with markers to prevent namespace deletion
 - all app infra needs to have appropriate labels associsated, and we should find a way of modelling dependencies. And app shouldn't start unless the topics are ready
+- enable metrics for redpanda

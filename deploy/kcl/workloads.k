@@ -93,5 +93,7 @@ _workload_resources = [
         _rabbitmq_exchange
         "--rabbit-prefetch"
         str(_config.smsBackend.prefetch)
+        "--kafka-brokers"
+        _redpanda_broker
     ])
 ]

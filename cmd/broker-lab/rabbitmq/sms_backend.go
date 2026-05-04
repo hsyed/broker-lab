@@ -2,18 +2,27 @@ package rabbitmq
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"broker-lab/cmd/broker-lab/model"
 	labruntime "broker-lab/cmd/broker-lab/runtime"
 
+	"github.com/IBM/sarama"
 	"github.com/ThreeDotsLabs/watermill"
 	watermillamqp "github.com/ThreeDotsLabs/watermill-amqp/v3/pkg/amqp"
+	watermillkafka "github.com/ThreeDotsLabs/watermill-kafka/v3/pkg/kafka"
 	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/urfave/cli/v3"
+)
+
+const (
+	topicSMSCommandsProcessed = "sms.commands.processed"
+	topicSMSProviderEvents    = "sms.provider.events"
 )
 
 func SMSBackendCommand(version string) *cli.Command {
@@ -37,6 +46,12 @@ func SMSBackendCommand(version string) *cli.Command {
 				Usage: "RabbitMQ consumer prefetch count",
 				Value: 10,
 			},
+			&cli.StringFlag{
+				Name:     "kafka-brokers",
+				Usage:    "comma-separated Kafka broker addresses",
+				Sources:  cli.EnvVars("KAFKA_BROKERS"),
+				Required: true,
+			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			cfg := labruntime.ConfigFromCommand(cmd, "sms-backend", version)
@@ -44,6 +59,7 @@ func SMSBackendCommand(version string) *cli.Command {
 				rabbitUrl:         cmd.String("rabbit-url"),
 				exchange:          cmd.String("rabbit-exchange"),
 				prefetch:          cmd.Int("rabbit-prefetch"),
+				kafkaBrokers:      cmd.String("kafka-brokers"),
 				providerSimulator: labruntime.DefaultProviderSimulatorConfig(),
 				logger:            labruntime.NewLogger(cfg.LogFormat),
 			}
@@ -62,11 +78,25 @@ type smsBackend struct {
 	rabbitUrl         string
 	exchange          string
 	prefetch          int
+	kafkaBrokers      string
 	providerSimulator labruntime.ProviderSimulatorConfig
 	logger            *slog.Logger
 }
 
 func (sb *smsBackend) start(ctx context.Context) error {
+	kafkaPublisher, err := watermillkafka.NewPublisher(
+		watermillkafka.PublisherConfig{
+			Brokers:               strings.Split(sb.kafkaBrokers, ","),
+			Marshaler:             watermillkafka.DefaultMarshaler{},
+			OverwriteSaramaConfig: newKafkaSaramaConfig(),
+		},
+		watermill.NewSlogLogger(sb.logger),
+	)
+	if err != nil {
+		return fmt.Errorf("create Kafka Watermill publisher: %w", err)
+	}
+	defer kafkaPublisher.Close()
+
 	watermillConfig := newBaseWatermillConfig(sb.rabbitUrl, sb.exchange)
 	watermillConfig.Consume.Qos.PrefetchCount = sb.prefetch
 
@@ -81,16 +111,32 @@ func (sb *smsBackend) start(ctx context.Context) error {
 		return fmt.Errorf("subscribe to RabbitMQ SendSMSCommand queue: %w", err)
 	}
 
-	sb.logger.Info("started SMSBackend RabbitMQ subscriber",
-		"exchange", sb.exchange,
-		"prefetch", sb.prefetch,
+	sb.logger.Info("started SMSBackend",
+		"rabbitmq_exchange", sb.exchange,
+		"rabbitmq_prefetch", sb.prefetch,
+		"kafka_brokers", sb.kafkaBrokers,
 	)
 
-	sb.consumeSMSCommands(ctx, messages)
+	sb.consumeSMSCommands(ctx, messages, kafkaPublisher)
 	return nil
 }
 
-func (sb *smsBackend) consumeSMSCommands(ctx context.Context, messages <-chan *message.Message) {
+// newKafkaSaramaConfig returns a sarama config for connecting to Redpanda's
+// internal TLS listener. The operator provisions self-signed certificates so
+// we skip verification in this lab environment.
+func newKafkaSaramaConfig() *sarama.Config {
+	cfg := sarama.NewConfig()
+	cfg.Producer.Return.Successes = true
+	cfg.Net.TLS.Enable = true
+	cfg.Net.TLS.Config = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // lab-only
+	return cfg
+}
+
+func (sb *smsBackend) consumeSMSCommands(
+	ctx context.Context,
+	messages <-chan *message.Message,
+	kafkaPublisher *watermillkafka.Publisher,
+) {
 	for msg := range messages {
 		var command model.SendSMSCommand
 		if err := json.Unmarshal(msg.Payload, &command); err != nil {
@@ -99,11 +145,16 @@ func (sb *smsBackend) consumeSMSCommands(ctx context.Context, messages <-chan *m
 			continue
 		}
 
-		sb.handleCommand(ctx, &command, msg)
+		sb.handleCommand(ctx, &command, msg, kafkaPublisher)
 	}
 }
 
-func (sb *smsBackend) handleCommand(_ context.Context, command *model.SendSMSCommand, msg *message.Message) {
+func (sb *smsBackend) handleCommand(
+	_ context.Context,
+	command *model.SendSMSCommand,
+	msg *message.Message,
+	kafkaPublisher *watermillkafka.Publisher,
+) {
 	now := time.Now()
 
 	outcome, duration := sb.providerSimulator.SimulateProviderRPC()
@@ -136,11 +187,7 @@ func (sb *smsBackend) handleCommand(_ context.Context, command *model.SendSMSCom
 		providerEvent.Message = fmt.Sprintf("provider returned %s after %v", outcome, duration)
 	}
 
-	// TODO: publish processedEvent to Redpanda topic sms.commands.processed
-	// TODO: publish providerEvent to Redpanda topic sms.provider.events
-
-	_ = processedEvent
-	_ = providerEvent
+	sb.publishKafkaEvents(kafkaPublisher, command.TenantId, &processedEvent, &providerEvent)
 
 	msg.Ack()
 
@@ -150,4 +197,37 @@ func (sb *smsBackend) handleCommand(_ context.Context, command *model.SendSMSCom
 		"outcome", outcome,
 		"duration_ms", duration.Milliseconds(),
 	)
+}
+
+func (sb *smsBackend) publishKafkaEvents(
+	publisher *watermillkafka.Publisher,
+	tenantID string,
+	processedEvent *model.SMSCommandProcessedEvent,
+	providerEvent *model.SMSProviderEvent,
+) {
+	processedPayload, err := json.Marshal(processedEvent)
+	if err != nil {
+		sb.logger.Error("failed to marshal SMSCommandProcessedEvent", "error", err)
+	} else {
+		processedMsg := message.NewMessage(watermill.NewUUID(), processedPayload)
+		processedMsg.Metadata.Set("content_type", "application/json")
+		processedMsg.Metadata.Set("message_type", "SMSCommandProcessedEvent")
+		processedMsg.Metadata.Set("tenant_id", tenantID)
+		if err := publisher.Publish(topicSMSCommandsProcessed, processedMsg); err != nil {
+			sb.logger.Error("failed to publish SMSCommandProcessedEvent", "error", err)
+		}
+	}
+
+	providerPayload, err := json.Marshal(providerEvent)
+	if err != nil {
+		sb.logger.Error("failed to marshal SMSProviderEvent", "error", err)
+	} else {
+		providerMsg := message.NewMessage(watermill.NewUUID(), providerPayload)
+		providerMsg.Metadata.Set("content_type", "application/json")
+		providerMsg.Metadata.Set("message_type", "SMSProviderEvent")
+		providerMsg.Metadata.Set("tenant_id", tenantID)
+		if err := publisher.Publish(topicSMSProviderEvents, providerMsg); err != nil {
+			sb.logger.Error("failed to publish SMSProviderEvent", "error", err)
+		}
+	}
 }

@@ -13,6 +13,7 @@
 # successful delivery, invalid recipient, provider timeout, rate-limited,
 # and other outcomes.
 _redpanda_namespace = "rabbitmq"
+_redpanda_broker = "redpanda." + _redpanda_namespace + ".svc.cluster.local:9093"
 
 # Redpanda cluster: a simple 3-broker cluster managed by the operator.
 _redpanda_cluster_resources = [

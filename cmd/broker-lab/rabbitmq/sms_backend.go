@@ -41,11 +41,11 @@ func SMSBackendCommand(version string) *cli.Command {
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			cfg := labruntime.ConfigFromCommand(cmd, "sms-backend", version)
 			sb := smsBackend{
-				rabbitUrl: cmd.String("rabbit-url"),
-				exchange:  cmd.String("rabbit-exchange"),
-				prefetch:  cmd.Int("rabbit-prefetch"),
-				provider:  labruntime.DefaultProviderConfig(),
-				logger:    labruntime.NewLogger(cfg.LogFormat),
+				rabbitUrl:         cmd.String("rabbit-url"),
+				exchange:          cmd.String("rabbit-exchange"),
+				prefetch:          cmd.Int("rabbit-prefetch"),
+				providerSimulator: labruntime.DefaultProviderSimulatorConfig(),
+				logger:            labruntime.NewLogger(cfg.LogFormat),
 			}
 			go func() {
 				if err := sb.start(ctx); err != nil {
@@ -59,11 +59,11 @@ func SMSBackendCommand(version string) *cli.Command {
 }
 
 type smsBackend struct {
-	rabbitUrl string
-	exchange  string
-	prefetch  int
-	provider  labruntime.ProviderConfig
-	logger    *slog.Logger
+	rabbitUrl         string
+	exchange          string
+	prefetch          int
+	providerSimulator labruntime.ProviderSimulatorConfig
+	logger            *slog.Logger
 }
 
 func (sb *smsBackend) start(ctx context.Context) error {
@@ -106,7 +106,7 @@ func (sb *smsBackend) consumeSMSCommands(ctx context.Context, messages <-chan *m
 func (sb *smsBackend) handleCommand(_ context.Context, command *model.SendSMSCommand, msg *message.Message) {
 	now := time.Now()
 
-	outcome, duration := sb.provider.SimulateProviderRPC()
+	outcome, duration := sb.providerSimulator.SimulateProviderRPC()
 	time.Sleep(duration)
 
 	processedAt := time.Now()

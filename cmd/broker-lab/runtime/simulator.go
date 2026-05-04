@@ -11,11 +11,11 @@ import (
 	"broker-lab/cmd/broker-lab/model"
 )
 
-// ProviderConfig controls the synthetic provider RPC behaviour.
+// ProviderSimulatorConfig controls the synthetic provider RPC behaviour.
 //
 // All rates are probabilities in [0.0, 1.0]. The failure classes are tried in
 // order; if none hit, the outcome is accepted.
-type ProviderConfig struct {
+type ProviderSimulatorConfig struct {
 	MinLatency  time.Duration // fastest possible provider call
 	MaxLatency  time.Duration // slowest possible provider call (before timeout)
 	FailureRate float64       // probability of any non-accepted outcome
@@ -25,9 +25,9 @@ type ProviderConfig struct {
 	InvalidRcpt float64       // fraction of failures that are invalid recipient
 }
 
-// DefaultProviderConfig returns sensible defaults for the lab.
-func DefaultProviderConfig() ProviderConfig {
-	return ProviderConfig{
+// DefaultProviderSimulatorConfig returns sensible defaults for the lab.
+func DefaultProviderSimulatorConfig() ProviderSimulatorConfig {
+	return ProviderSimulatorConfig{
 		MinLatency:  50 * time.Millisecond,
 		MaxLatency:  2500 * time.Millisecond,
 		FailureRate: 0.05,
@@ -40,7 +40,7 @@ func DefaultProviderConfig() ProviderConfig {
 
 // SimulateProviderRPC samples an outcome and duration from the configured
 // distributions.
-func (cfg ProviderConfig) SimulateProviderRPC() (model.ProviderOutcome, time.Duration) {
+func (cfg ProviderSimulatorConfig) SimulateProviderRPC() (model.ProviderOutcome, time.Duration) {
 	latency := cfg.sampleLatency()
 
 	// Short-circuit timeouts at the latency cap — if the call would have taken
@@ -59,7 +59,7 @@ func (cfg ProviderConfig) SimulateProviderRPC() (model.ProviderOutcome, time.Dur
 }
 
 // sampleLatency draws a uniform duration between MinLatency and MaxLatency.
-func (cfg ProviderConfig) sampleLatency() time.Duration {
+func (cfg ProviderSimulatorConfig) sampleLatency() time.Duration {
 	delta := cfg.MaxLatency - cfg.MinLatency
 	if delta <= 0 {
 		return cfg.MinLatency
@@ -68,7 +68,7 @@ func (cfg ProviderConfig) sampleLatency() time.Duration {
 }
 
 // sampleFailure picks a failure class according to the configured weights.
-func (cfg ProviderConfig) sampleFailure() model.ProviderOutcome {
+func (cfg ProviderSimulatorConfig) sampleFailure() model.ProviderOutcome {
 	// Build a CDF over failure sub-classes.
 	type slot struct {
 		rate    float64

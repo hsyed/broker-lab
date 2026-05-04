@@ -163,13 +163,11 @@ CLI package shape:
 - `cmd/broker-lab/rabbitmq/command.go`: RabbitMQ-backed actor commands: `traffic-generator` and `sms-backend`.
 - `cmd/broker-lab/redpanda/command.go`: Redpanda-backed actor commands: `billing-processor` and `sla-processor`.
 
-RabbitMQ config:
+RabbitMQ config (queue, DLX, and bindings are declared by the Messaging Topology Operator, not the app):
 
 ```sh
 --rabbit-url amqp://user:pass@rabbitmq.rabbitmq.svc.cluster.local:5672/
 --rabbit-exchange sms.commands
---rabbit-queue sms.commands.send
---rabbit-dlx sms.commands.dlx
 --rabbit-prefetch 10
 ```
 
@@ -336,7 +334,7 @@ Features:
 - Idempotency store, initially in memory.
 - Prometheus metrics on `/metrics`.
 - Structured logs with `message_id` and `correlation_id`.
-- Read RabbitMQ endpoint, queue, and prefetch from CLI flags/env populated by manifests.
+Read RabbitMQ endpoint, exchange, and prefetch from CLI flags/env populated by manifests. Queue and DLX topology is declared by the Messaging Topology Operator via KCL.
 
 Metrics:
 

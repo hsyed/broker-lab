@@ -61,7 +61,12 @@ func TrafficGeneratorCommand(version string) *cli.Command {
 				loops:           cmd.Int("loops"),
 				logger:          labruntime.NewLogger(cfg.LogFormat),
 			}
-			go tg.start(ctx)
+			go func() {
+				if err := tg.start(ctx); err != nil {
+					tg.logger.Error("traffic generator failed", "error", err)
+					panic(err)
+				}
+			}()
 			return labruntime.Run(ctx, cfg)
 		},
 	}

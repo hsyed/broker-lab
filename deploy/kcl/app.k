@@ -8,9 +8,6 @@ _app_labels = lambda actor: str -> {str:str} {
 
 _rabbitmq_args = [
     "--rabbit-exchange", _rabbitmq_exchange,
-    "--rabbit-queue", _rabbitmq_queue,
-    "--rabbit-dlx", _rabbitmq_dlx,
-    "--rabbit-dlq-key", _rabbitmq_dlq_key,
 ]
 
 _app_args = lambda actor: str -> [str] {
@@ -19,10 +16,11 @@ _app_args = lambda actor: str -> [str] {
         "--metrics-addr", ":" + str(_lab_metrics_port),
         "--log-format", "json",
     ] + (_rabbitmq_args + [
-        "--generators", str(_traffic_generators),
+        "--loops", str(_traffic_generators),
         "--tokens-per-minute", str(_traffic_tokens_per_minute),
         "--tenant-count", str(_traffic_tenant_count),
-    ] if actor == "traffic-generator" else _rabbitmq_args + [
+    ] if actor == "traffic-generator" else [
+        "--rabbit-exchange", _rabbitmq_exchange,
         "--rabbit-prefetch", str(_sms_backend_prefetch),
     ] if actor == "sms-backend" else [])
 }
@@ -53,6 +51,10 @@ _rabbitmq_env = [
     {
         name  = "RABBITMQ_PORT"
         value = _rabbitmq_port
+    }
+    {
+        name  = "RABBITMQ_URL"
+        value = "amqp://$(RABBITMQ_USERNAME):$(RABBITMQ_PASSWORD)@" + _rabbitmq_host + ":" + _rabbitmq_port + "/"
     }
 ]
 

@@ -23,7 +23,6 @@ func newBaseWatermillConfig(rabbitURL, exchange string) watermillamqp.Config {
 
 	cfg.Publish.ConfirmDelivery = true
 	cfg.Publish.Mandatory = true
-	cfg.Publish.Immediate = true
 
 	cfg.Consume.Exclusive = false
 	cfg.Consume.NoRequeueOnNack = false

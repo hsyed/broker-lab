@@ -27,6 +27,9 @@ _rabbitmq_resources = [
             persistence = {
                 storage = "1Gi"
             }
+            rabbitmq = {
+                additionalConfig = "prometheus.return_per_object_metrics = true"
+            }
         }
     }
 
@@ -68,12 +71,12 @@ _rabbitmq_resources = [
 
     # --- queues ---
 
-    # sms.commands.send: durable work queue; dead letters route to sms.commands.dlx.
+    # sms.commands: durable work queue; dead letters route to sms.commands.dlx.
     {
         apiVersion = "rabbitmq.com/v1beta1"
         kind = "Queue"
         metadata = {
-            name      = "sms-commands-send"
+            name      = "sms-commands"
             namespace = _rabbitmq_namespace
         }
         spec = {
@@ -106,12 +109,12 @@ _rabbitmq_resources = [
 
     # --- bindings ---
 
-    # Fan out send commands: sms.commands -> sms.commands.send.
+    # Fan out send commands: sms.commands -> sms.commands.
     {
         apiVersion = "rabbitmq.com/v1beta1"
         kind = "Binding"
         metadata = {
-            name      = "sms-commands-send-binding"
+            name      = "sms-commands-binding"
             namespace = _rabbitmq_namespace
         }
         spec = {

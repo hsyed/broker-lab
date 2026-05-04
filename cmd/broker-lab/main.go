@@ -45,7 +45,7 @@ func main() {
 		},
 		Commands: []*cli.Command{
 			rabbitmq.TrafficGeneratorCommand(version),
-			// rabbitmq.SMSBackendCommand(version),
+			rabbitmq.SMSBackendCommand(version),
 			redpanda.BillingProcessorCommand(version),
 			redpanda.SLAProcessorCommand(version),
 		},

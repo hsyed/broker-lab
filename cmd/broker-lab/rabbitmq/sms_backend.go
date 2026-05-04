@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"broker-lab/cmd/broker-lab/model"
 	labruntime "broker-lab/cmd/broker-lab/runtime"
@@ -43,6 +44,7 @@ func SMSBackendCommand(version string) *cli.Command {
 				rabbitUrl: cmd.String("rabbit-url"),
 				exchange:  cmd.String("rabbit-exchange"),
 				prefetch:  cmd.Int("rabbit-prefetch"),
+				provider:  labruntime.DefaultProviderConfig(),
 				logger:    labruntime.NewLogger(cfg.LogFormat),
 			}
 			go func() {
@@ -60,6 +62,7 @@ type smsBackend struct {
 	rabbitUrl string
 	exchange  string
 	prefetch  int
+	provider  labruntime.ProviderConfig
 	logger    *slog.Logger
 }
 
@@ -83,11 +86,11 @@ func (sb *smsBackend) start(ctx context.Context) error {
 		"prefetch", sb.prefetch,
 	)
 
-	sb.consumeSMSCommands(messages)
+	sb.consumeSMSCommands(ctx, messages)
 	return nil
 }
 
-func (sb *smsBackend) consumeSMSCommands(messages <-chan *message.Message) {
+func (sb *smsBackend) consumeSMSCommands(ctx context.Context, messages <-chan *message.Message) {
 	for msg := range messages {
 		var command model.SendSMSCommand
 		if err := json.Unmarshal(msg.Payload, &command); err != nil {
@@ -96,11 +99,55 @@ func (sb *smsBackend) consumeSMSCommands(messages <-chan *message.Message) {
 			continue
 		}
 
-		sb.logger.Info("received SendSMSCommand",
-			"message_uuid", msg.UUID,
-			"command_id", command.Id,
-			"tenant_id", command.TenantId,
-		)
-		msg.Ack()
+		sb.handleCommand(ctx, &command, msg)
 	}
+}
+
+func (sb *smsBackend) handleCommand(_ context.Context, command *model.SendSMSCommand, msg *message.Message) {
+	now := time.Now()
+
+	outcome, duration := sb.provider.SimulateProviderRPC()
+	time.Sleep(duration)
+
+	processedAt := time.Now()
+	providerID := "synthetic"
+	providerMsgID := fmt.Sprintf("provider_%s_%d", command.Id, now.UnixNano())
+
+	processedEvent := model.SMSCommandProcessedEvent{
+		CommandId:          command.Id,
+		TenantId:           command.TenantId,
+		ProviderId:         providerID,
+		ProviderMessageID:  providerMsgID,
+		ProviderDurationMS: duration.Milliseconds(),
+		ProviderOutcome:    outcome,
+		RequestedAt:        command.RequestedAt,
+		ProcessedAt:        processedAt,
+	}
+
+	providerEvent := model.SMSProviderEvent{
+		CommandId:          command.Id,
+		ProviderId:         providerID,
+		ProviderMessageId:  providerMsgID,
+		ProviderDurationMS: duration.Milliseconds(),
+		ProviderOutcome:    outcome,
+	}
+
+	if outcome != model.OutcomeAccepted {
+		providerEvent.Message = fmt.Sprintf("provider returned %s after %v", outcome, duration)
+	}
+
+	// TODO: publish processedEvent to Redpanda topic sms.commands.processed
+	// TODO: publish providerEvent to Redpanda topic sms.provider.events
+
+	_ = processedEvent
+	_ = providerEvent
+
+	msg.Ack()
+
+	sb.logger.Info("processed command",
+		"command_id", command.Id,
+		"tenant_id", command.TenantId,
+		"outcome", outcome,
+		"duration_ms", duration.Milliseconds(),
+	)
 }

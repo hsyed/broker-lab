@@ -2,6 +2,18 @@ package model
 
 import "time"
 
+// ProviderOutcome describes the result of a synthetic provider RPC.
+type ProviderOutcome string
+
+const (
+	OutcomeAccepted         ProviderOutcome = "accepted"
+	OutcomeTimeout          ProviderOutcome = "timeout"
+	OutcomeProvider5xx      ProviderOutcome = "provider_5xx"
+	OutcomeRateLimited      ProviderOutcome = "rate_limited"
+	OutcomeInvalidRecipient ProviderOutcome = "invalid_recipient"
+	OutcomeTransientNetwork ProviderOutcome = "transient_network_error"
+)
+
 // SendSMSCommand is an async best-effort request to send an SMS.
 //
 // The command represents cheap bulk traffic: accepted work, not a promise that
@@ -25,9 +37,9 @@ type SendSMSCommand struct {
 //
 // This is the billing-facing "we did the work" (or tried to) event. It does
 // not imply a perfect end-user delivery guarantee; the product is async bulk
-// SMS with a measurable client SLA. The Status field lets billing distinguish
-// successful delivery from provider errors, invalid recipients, and other
-// outcomes.
+// SMS with a measurable client SLA. The ProviderOutcome field lets billing
+// distinguish successful delivery from provider errors, invalid recipients,
+// and other outcomes.
 type SMSCommandProcessedEvent struct {
 	// CommandId links this processed event to the original SendSMSCommand.
 	CommandId string `json:"command_id"`
@@ -39,9 +51,8 @@ type SMSCommandProcessedEvent struct {
 	ProviderMessageID string `json:"provider_message_id"`
 	// ProviderDurationMS is how long the provider call took in milliseconds.
 	ProviderDurationMS int64 `json:"provider_duration_ms"`
-	// Status is the outcome of provider processing: accepted, timeout,
-	// rate_limited, invalid_recipient, failed, etc.
-	Status string `json:"status"`
+	// ProviderOutcome records the provider processing result.
+	ProviderOutcome ProviderOutcome `json:"provider_outcome"`
 	// RequestedAt is copied from the original command so processors can calculate client-facing latency.
 	RequestedAt time.Time `json:"request_at"`
 	// ProcessedAt records when SMSBackend finished processing the command.
@@ -50,7 +61,7 @@ type SMSCommandProcessedEvent struct {
 
 // SMSProviderEvent is written to Redpanda for SLA analysis with upstream/provider systems.
 //
-// This stream is about the provider interaction: latency, status, and failure
+// This stream is about the provider interaction: latency, outcome, and failure
 // shape. A later SLA processor can compare this against client commitments.
 type SMSProviderEvent struct {
 	// CommandId links the provider event to the original SendSMSCommand.
@@ -61,8 +72,8 @@ type SMSProviderEvent struct {
 	ProviderMessageId string `json:"provider_message_id"`
 	// ProviderDurationMS is how long the provider interaction took in milliseconds.
 	ProviderDurationMS int64 `json:"provider_duration_ms"`
-	// Status is a bounded provider outcome such as accepted, timeout, failed, or rate_limited.
-	Status string `json:"status"`
+	// ProviderOutcome records the provider processing result.
+	ProviderOutcome ProviderOutcome `json:"provider_outcome"`
 	// Message is human-readable provider detail for logs and inspection, not metric labels.
 	Message string `json:"error_message"`
 }

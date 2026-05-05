@@ -24,29 +24,7 @@ helm upgrade --install cert-manager cert-manager \
   --version "${cert_manager_version}" \
   --set crds.enabled=true
 
-kubectl wait \
-  --for=condition=Available \
-  --timeout=180s \
-  deployment/cert-manager \
-  deployment/cert-manager-cainjector \
-  deployment/cert-manager-webhook \
-  -n cert-manager
-
 kubectl apply -f "https://github.com/rabbitmq/cluster-operator/releases/download/${rabbitmq_cluster_operator_version}/cluster-operator.yml"
-
-kubectl wait \
-  --for=condition=Available \
-  --timeout=180s \
-  deployment/rabbitmq-cluster-operator \
-  -n rabbitmq-system
-
-kubectl apply -f "https://github.com/rabbitmq/messaging-topology-operator/releases/download/${rabbitmq_topology_operator_version}/messaging-topology-operator-with-certmanager.yaml"
-
-kubectl wait \
-  --for=condition=Available \
-  --timeout=180s \
-  deployment/messaging-topology-operator \
-  -n rabbitmq-system
 
 helm repo add prometheus-community https://prometheus-community.github.io/helm-charts 2>/dev/null || true
 helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack \
@@ -55,14 +33,6 @@ helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheu
   --version "${kube_prometheus_stack_version}" \
   --set grafana.sidecar.dashboards.enabled=true \
   --set grafana.sidecar.dashboards.searchNamespaces=ALL
-
-kubectl wait \
-  --for=condition=Available \
-  --timeout=180s \
-  deployment/kube-prometheus-stack-grafana \
-  deployment/kube-prometheus-stack-kube-state-metrics \
-  deployment/kube-prometheus-stack-operator \
-  -n monitoring
 
 # Redpanda Operator (Helm chart from the Redpanda Helm repo)
 redpanda_operator_version="${REDPANDA_OPERATOR_VERSION:-v26.1.3}"
@@ -73,6 +43,35 @@ helm upgrade --install redpanda-controller redpanda/operator \
   --create-namespace \
   --version "${redpanda_operator_version}" \
   --set crds.enabled=true
+
+# The RabbitMQ topology operator manifest uses cert-manager resources. Wait
+# only for that dependency before applying it; other readiness checks can wait.
+kubectl wait \
+  --for=condition=Available \
+  --timeout=180s \
+  deployment/cert-manager \
+  deployment/cert-manager-cainjector \
+  deployment/cert-manager-webhook \
+  -n cert-manager
+
+kubectl apply -f "https://github.com/rabbitmq/messaging-topology-operator/releases/download/${rabbitmq_topology_operator_version}/messaging-topology-operator-with-certmanager.yaml"
+
+# wait all other operators to sstabalise before exiting
+
+kubectl wait \
+  --for=condition=Available \
+  --timeout=180s \
+  deployment/rabbitmq-cluster-operator \
+  deployment/messaging-topology-operator \
+  -n rabbitmq-system
+
+kubectl wait \
+  --for=condition=Available \
+  --timeout=180s \
+  deployment/kube-prometheus-stack-grafana \
+  deployment/kube-prometheus-stack-kube-state-metrics \
+  deployment/kube-prometheus-stack-operator \
+  -n monitoring
 
 kubectl wait \
   --for=condition=Available \

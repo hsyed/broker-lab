@@ -36,6 +36,22 @@ _rabbitmq_cluster_resources = [
             rabbitmq.additionalConfig = "prometheus.return_per_object_metrics = true"
         }
     }
+    {
+        apiVersion = "monitoring.coreos.com/v1"
+        kind = "ServiceMonitor"
+        metadata = {
+            name      = _rabbitmq_cluster_name
+            namespace = _rabbitmq_namespace
+            labels.release = "kube-prometheus-stack"
+        }
+        spec = {
+            endpoints = [{port = "prometheus"}]
+            selector.matchLabels = {
+                "app.kubernetes.io/name"      = _rabbitmq_cluster_name
+                "app.kubernetes.io/component" = "rabbitmq"
+            }
+        }
+    }
 ]
 
 _rabbitmq_topology_resources = [

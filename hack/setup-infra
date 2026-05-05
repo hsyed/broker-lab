@@ -11,10 +11,11 @@ if kubectl get namespace redpanda-system &>/dev/null && [[ "${FORCE:-}" != "1" ]
 fi
 
 # Install cluster-level prerequisites that Tilt expects to already exist:
-# cert-manager plus the RabbitMQ cluster and topology operators.
+# cert-manager, RabbitMQ operators, Redpanda Operator, and kube-prometheus-stack.
 cert_manager_version="${CERT_MANAGER_VERSION:-v1.20.2}"
 rabbitmq_cluster_operator_version="${RABBITMQ_CLUSTER_OPERATOR_VERSION:-v2.20.1}"
 rabbitmq_topology_operator_version="${RABBITMQ_TOPOLOGY_OPERATOR_VERSION:-v1.19.1}"
+kube_prometheus_stack_version="${KUBE_PROMETHEUS_STACK_VERSION:-70.4.2}"
 
 helm upgrade --install cert-manager cert-manager \
   --repo https://charts.jetstack.io \
@@ -46,6 +47,22 @@ kubectl wait \
   --timeout=180s \
   deployment/messaging-topology-operator \
   -n rabbitmq-system
+
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts 2>/dev/null || true
+helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack \
+  --namespace monitoring \
+  --create-namespace \
+  --version "${kube_prometheus_stack_version}" \
+  --set grafana.sidecar.dashboards.enabled=true \
+  --set grafana.sidecar.dashboards.searchNamespaces=ALL
+
+kubectl wait \
+  --for=condition=Available \
+  --timeout=180s \
+  deployment/kube-prometheus-stack-grafana \
+  deployment/kube-prometheus-stack-kube-state-metrics \
+  deployment/kube-prometheus-stack-operator \
+  -n monitoring
 
 # Redpanda Operator (Helm chart from the Redpanda Helm repo)
 redpanda_operator_version="${REDPANDA_OPERATOR_VERSION:-v26.1.3}"

@@ -20,6 +20,7 @@ Local multi-node broker lab. Redpanda, RabbitMQ, Go tooling, K8s from scratch.
 ```
 broker-lab/
 ├── deploy/       # KCL manifests, tilt
+├── doc/          # use case, plan, and progress docs
 ├── hack/         # setup scripts, infra bootstrapping
 └── private/      # notes, experiments
 ```

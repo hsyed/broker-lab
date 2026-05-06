@@ -6,8 +6,15 @@
     flake-utils.url = "github:numtide/flake-utils";
   };
 
-  outputs = { self, nixpkgs, flake-utils, ... }:
-    flake-utils.lib.eachDefaultSystem (system:
+  outputs =
+    {
+      self,
+      nixpkgs,
+      flake-utils,
+      ...
+    }:
+    flake-utils.lib.eachDefaultSystem (
+      system:
       let
         pkgs = import nixpkgs { inherit system; };
       in
@@ -22,6 +29,7 @@
             tilt
             kubernetes-helm
             kcl
+            kubectl-gadget
           ];
 
           shellHook = ''
@@ -33,7 +41,9 @@
             echo "  helm:     $(helm version --short)"
             echo "  kubectl:  $(kubectl version --client --short 2>/dev/null || kubectl version --client)"
             echo "  kcl:      $(kcl --version 2>/dev/null || true)"
+            echo "  ig:       $(kubectl-gadget version 2>/dev/null | head -1)"
           '';
         };
-      });
+      }
+    );
 }
